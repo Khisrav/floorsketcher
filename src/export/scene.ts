@@ -1,0 +1,130 @@
+// Framework-free derivation of the drawable "scene" (world mm, y-down) from a document snapshot.
+// Shared by the SVG and DXF exporters so both draw exactly what the canvas draws.
+import type { Block, FloorDocument, Id, LayerId, Vec2, WallType } from '../model/types'
+import { computeWallOutlines } from '../geometry/walls'
+import { detectRooms } from '../geometry/rooms'
+import { polygonBounds, signedArea } from '../geometry/polygon'
+import { allRooms, labelSizes, roomLabel } from '../model/rooms'
+import { openingSymbol, type OpeningSymbol } from '../model/openings'
+import { blockCorners, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
+import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../model/dimensions'
+import { computeAutoDimensions } from '../model/autodims'
+import { formatLength } from '../model/units'
+
+export interface SceneRoom {
+  name: string
+  areaText: string
+  polygon: Vec2[]
+  at: Vec2
+  /** World label sizes at 1:100 (before the per-scale text factor). */
+  size: { name: number; area: number }
+}
+export interface SceneDimension {
+  segs: { a: Vec2; b: Vec2 }[]
+  ticks: { a: Vec2; b: Vec2 }[]
+  labels: DimensionLabelPlacement[]
+}
+export interface SceneText {
+  at: Vec2
+  rotation: number
+  size: number
+  lines: string[]
+}
+export interface SceneBlock {
+  block: Block
+  transform: string
+  paths: SymbolPath[]
+}
+export interface Scene {
+  walls: { type: WallType; polygon: Vec2[] }[]
+  rooms: SceneRoom[]
+  openings: OpeningSymbol[]
+  blocks: SceneBlock[]
+  dimensions: SceneDimension[]
+  texts: SceneText[]
+  /** Visibility of the document layers. */
+  visible: Record<LayerId, boolean>
+  bounds: { minX: number; minY: number; maxX: number; maxY: number }
+  units: FloorDocument['settings']['units']
+}
+
+export function buildScene(doc: FloorDocument): Scene {
+  const graph = { nodes: doc.nodes, walls: doc.walls }
+  const outlines = computeWallOutlines(graph)
+  const detected = detectRooms(graph, outlines)
+  const visible = Object.fromEntries(
+    (['walls', 'openings', 'furniture', 'annotations'] as LayerId[]).map((l) => [l, doc.layers?.[l]?.visible !== false]),
+  ) as Record<LayerId, boolean>
+  const units = doc.settings.units
+
+  const walls: Scene['walls'] = []
+  if (visible.walls) {
+    for (const [id, o] of outlines) {
+      const w = doc.walls[id as Id]
+      if (!w || o.polygon.length < 3) continue
+      const polygon = signedArea(o.polygon) < 0 ? [...o.polygon].reverse() : o.polygon
+      walls.push({ type: w.type, polygon })
+    }
+  }
+
+  const rooms: SceneRoom[] = visible.walls
+    ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms }).map((r) => {
+        const l = roomLabel(r.name, r.area)
+        return { name: l.name, areaText: l.area, polygon: r.polygon, at: r.labelAt, size: labelSizes(l.name, l.area, r.polygon) }
+      })
+    : []
+
+  const openings: OpeningSymbol[] = []
+  if (visible.openings) {
+    for (const o of Object.values(doc.openings)) {
+      const s = openingSymbol(graph, o)
+      if (s) openings.push(s)
+    }
+  }
+
+  const blocks: SceneBlock[] = visible.furniture
+    ? Object.values(doc.blocks).map((b) => ({ block: b, transform: blockTransform(b), paths: blockSymbol(b.kind, b.width, b.depth) }))
+    : []
+
+  const dimensions: SceneDimension[] = []
+  const texts: SceneText[] = []
+  if (visible.annotations) {
+    const dims = Object.values(doc.dimensions).filter((d) => d.points.length >= 2)
+    if (doc.settings.autoDimensions) dims.push(...computeAutoDimensions(graph, outlines))
+    for (const d of dims) {
+      const g = dimensionGeometry(d)
+      dimensions.push({
+        segs: g.segments.map((s) => ({ a: s.a, b: s.b })),
+        ticks: dimensionTicks(g),
+        labels: dimensionLabels(g, (v) => formatLength(v, units)),
+      })
+    }
+    for (const t of Object.values(doc.texts)) {
+      texts.push({ at: { x: t.x, y: t.y }, rotation: t.rotation, size: t.size, lines: t.text.split('\n') })
+    }
+  }
+
+  // ---- bounds ----
+  const pts: Vec2[] = []
+  for (const w of walls) pts.push(...w.polygon)
+  for (const r of rooms) pts.push(...r.polygon)
+  for (const b of blocks) pts.push(...blockCorners(b.block))
+  for (const d of dimensions) {
+    for (const s of d.segs) pts.push(s.a, s.b)
+    for (const l of d.labels) {
+      const hw = (l.text.length * l.size * 0.3)
+      pts.push({ x: l.at.x - hw, y: l.at.y - l.size }, { x: l.at.x + hw, y: l.at.y })
+    }
+  }
+  for (const t of texts) {
+    const w = Math.max(...t.lines.map((s) => s.length)) * t.size * 0.6
+    const h = t.lines.length * t.size * 1.2
+    const a = (t.rotation * Math.PI) / 180
+    const c = Math.cos(a)
+    const s = Math.sin(a)
+    for (const [x, y] of [[0, -t.size], [w, -t.size], [w, h], [0, h]] as const)
+      pts.push({ x: t.at.x + x * c - y * s, y: t.at.y + x * s + y * c })
+  }
+  const bounds = pts.length ? polygonBounds(pts) : { minX: 0, minY: 0, maxX: 1000, maxY: 1000 }
+  return { walls, rooms, openings, blocks, dimensions, texts, visible, bounds, units }
+}

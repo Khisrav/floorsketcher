@@ -1,0 +1,35 @@
+import type { ToolDef, ToolId } from './types'
+import { selectTool } from './select'
+import { wallTool } from './wall'
+import { roomRectTool } from './room-rect'
+import { roomPolyTool } from './room-poly'
+import { doorTool } from './door'
+import { windowTool } from './window'
+import { dimensionTool } from './dimension'
+import { textTool } from './text'
+import { measureTool } from './measure'
+import { panTool } from './pan'
+import { blockTool } from './block'
+
+/** All tools in toolbar order. */
+export const TOOLS: ToolDef[] = [
+  selectTool,
+  wallTool,
+  roomRectTool,
+  roomPolyTool,
+  doorTool,
+  windowTool,
+  dimensionTool,
+  textTool,
+  measureTool,
+  panTool,
+  blockTool,
+]
+
+const byId = new Map(TOOLS.map((t) => [t.id, t]))
+export function toolById(id: ToolId): ToolDef {
+  return byId.get(id) ?? selectTool
+}
+export function toolByShortcut(key: string): ToolDef | undefined {
+  return TOOLS.find((t) => t.shortcut === key.toLowerCase())
+}

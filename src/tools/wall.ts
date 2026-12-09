@@ -1,0 +1,177 @@
+import type { ToolContext, ToolDef, ToolInstance, ToolPointer, Overlay } from './types'
+import type { Vec2 } from '../model/types'
+import type { SnapResult } from '../geometry/snap'
+import { add, angle, deg, dist, fromAngle, norm, perp, rad, scale, sub } from '../geometry/vec'
+import { addWall, type PointRef } from '../model/ops'
+import { formatLength } from '../model/units'
+import { WALL_THICKNESS } from '../model/defaults'
+
+/**
+ * Wall tool: click to start, click to add each segment (polyline). Typing a number while
+ * drawing sets the exact length along the current direction (e.g. 5400 Enter); "5400<90"
+ * sets length and absolute angle. Shift locks to 45° steps. Double-click, Enter or Esc
+ * ends the chain; clicking the chain's first node closes it.
+ */
+export const wallTool: ToolDef = {
+  id: 'wall',
+  label: 'Wall',
+  shortcut: 'w',
+  icon: 'M3 7h18v4H3zM3 15h10v4H3z',
+  hint: 'Click to start a wall · type a length + Enter · Shift = 45° lock · Esc to finish',
+  create(ctx: ToolContext): ToolInstance {
+    let start: PointRef | null = null
+    let chainFirstNode: string | null = null
+    let lastCursor: Vec2 | null = null
+    let lastSnap: SnapResult | null = null
+    let lastClickTime = 0
+    let lastClickPos = { x: -1e9, y: -1e9 }
+
+    const props = () => {
+      const s = ctx.doc.settings
+      return { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType }
+    }
+
+    function refFromSnap(r: SnapResult): PointRef {
+      return { point: r.point, nodeId: r.nodeId, wallId: r.kind === 'endpoint' ? undefined : r.wallId }
+    }
+
+    function preview(end: Vec2 | null) {
+      const o: Overlay = { lines: [], polys: [], labels: [], points: [] }
+      if (start && end && dist(start.point, end) > 0.5) {
+        const t = props().thickness
+        const d = norm(sub(end, start.point))
+        const n = scale(perp(d), t / 2)
+        o.polys!.push({
+          points: [add(start.point, n), add(end, n), sub(end, n), sub(start.point, n)],
+          kind: 'wall',
+          closed: true,
+        })
+        o.lines!.push({ a: start.point, b: end, kind: 'preview' })
+        const L = dist(start.point, end)
+        let a = -deg(angle(sub(end, start.point))) // show math-style angle (y up)
+        if (a < 0) a += 360
+        const units = ctx.doc.settings.units
+        const text = ctx.tools.input
+          ? `${ctx.tools.input}▌`
+          : `${formatLength(L, units)} ${units}  ${a.toFixed(1).replace(/\.0$/, '')}°`
+        o.labels!.push({
+          at: { x: (start.point.x + end.x) / 2, y: (start.point.y + end.y) / 2 },
+          text,
+          dy: -18,
+          kind: ctx.tools.input ? 'input' : 'accent',
+        })
+      }
+      if (start) o.points!.push(start.point)
+      if (lastSnap?.guide) o.lines!.push({ ...lastSnap.guide, kind: 'guide' })
+      ctx.tools.setOverlay(o)
+    }
+
+    function commitSegment(end: PointRef) {
+      if (!start) {
+        start = end
+        return
+      }
+      if (dist(start.point, end.point) < 1) return
+      const doc = ctx.doc
+      const tx = doc.begin('Draw wall')
+      const endNode = addWall(tx, doc.graph, start, end, props(), doc.openings)
+      const startNode = start.nodeId ?? findStartNode(start.point)
+      tx.commit()
+      if (!chainFirstNode) chainFirstNode = startNode
+      if (!endNode) return
+      // closing the loop finishes the chain
+      if (endNode === chainFirstNode) {
+        finish()
+        return
+      }
+      const n = doc.nodes[endNode]
+      start = { point: { x: n.x, y: n.y }, nodeId: endNode }
+    }
+
+    function findStartNode(p: Vec2): string | null {
+      for (const n of Object.values(ctx.doc.nodes)) if (dist(n, p) < 0.5) return n.id
+      return null
+    }
+
+    function finish() {
+      start = null
+      chainFirstNode = null
+      ctx.tools.input = ''
+      ctx.tools.hint = wallTool.hint!
+      preview(null)
+    }
+
+    function snapAt(p: Vec2, shift: boolean) {
+      lastSnap = ctx.snap(p, { from: start?.point ?? null, angleLock: shift && !!start })
+      return lastSnap
+    }
+
+    return {
+      cursor: 'crosshair',
+      activate() {
+        ctx.sel.clear()
+      },
+      onPointerDown(e: ToolPointer) {
+        if (e.button === 2) {
+          finish()
+          return
+        }
+        if (e.button !== 0) return
+        const now = performance.now()
+        // double-click = second click within 300 ms at (nearly) the same screen spot
+        const dbl = now - lastClickTime < 300 && Math.hypot(e.screen.x - lastClickPos.x, e.screen.y - lastClickPos.y) < 5
+        lastClickTime = now
+        lastClickPos = e.screen
+        if (dbl && start) {
+          finish()
+          return
+        }
+        const r = snapAt(e.world, e.shift)
+        // if the user has typed a length, a click uses it along the cursor direction
+        if (start && ctx.tools.input) return
+        commitSegment(refFromSnap(r))
+        if (start) ctx.tools.hint = 'Click next point · type length + Enter · Enter/Esc/double-click to finish'
+        preview(r.point)
+      },
+      onPointerMove(e: ToolPointer) {
+        lastCursor = e.world
+        const r = snapAt(e.world, e.shift)
+        preview(r.point)
+      },
+      acceptsNumeric: () => !!start,
+      onNumericInput(mm: number, raw: string) {
+        if (!start || mm <= 0) return
+        let dir: Vec2
+        const angPart = raw.split('<')[1]
+        if (angPart !== undefined && angPart.trim() !== '' && !isNaN(parseFloat(angPart))) {
+          dir = fromAngle(-rad(parseFloat(angPart))) // math-style angle (y up)
+        } else {
+          const target = lastSnap?.point ?? lastCursor
+          if (!target || dist(target, start.point) < 1e-6) dir = { x: 1, y: 0 }
+          else dir = norm(sub(target, start.point))
+        }
+        const end = add(start.point, scale(dir, mm))
+        lastClickTime = 0 // a typed segment breaks any pending double-click
+        commitSegment({ point: end })
+        preview(end)
+      },
+      onConfirm() {
+        if (start) finish()
+      },
+      onCancel() {
+        const busy = !!start
+        finish()
+        return busy
+      },
+      deactivate() {
+        finish()
+        ctx.tools.clearOverlay()
+      },
+      onKeyDown() {
+        // keep preview label in sync with typed input
+        queueMicrotask(() => preview(lastSnap?.point ?? lastCursor))
+        return false
+      },
+    }
+  },
+}
