@@ -7,9 +7,9 @@ apartment planner. It is built from two screenshots of RemPlanner (the *Пере
 RemPlanner feels good to use mostly because **measurements show up wherever you'd look for them**, with
 nothing to set up first. Section 1 covers that and is the most important part of this list.
 
-> **Status (2026-12-10):** section 1 is done except 1.9, which needs project stages (5). Done along the way:
-> 2.1 (opening height / sill) and 3.1 (ceiling height, global with per-room override).
+> **Status (2026-12-10):** sections 1–4 are done except 1.9 (needs project stages, 5) and 4.5 (curved walls).
 > Auto dimensions are on by default for new plans; existing plans keep their setting (Dims menu in the status bar).
+> Wall hatching is on for every plan (Document panel → Hatched walls).
 
 **Effort:** 🟢 quick win (hours–a day) · 🟡 medium (days) · 🔴 large (a subsystem)
 
@@ -45,9 +45,9 @@ Interior face lengths can come from `detectedRooms[].innerPolygon` edges, offset
 | # | Feature | RemPlanner | FloorSketch today | Effort |
 |---|---|---|---|---|
 | 2.1 | ✅ **Height & sill height** | Door height (210), window height (150) and sill height above the floor (85), all editable. | `Opening` = width, offset, hinge, side. | 🟢 |
-| 2.2 | **More door types** | Bi-fold / double wardrobe doors (left of screenshot 1), double doors, sliding / pocket doors, plain doorway with no leaf, balcony door. | `OpeningKind = 'door' \| 'window'`, single leaf only. | 🟡 |
-| 2.3 | **Window details** | Sill projection/overhang, reveal depth (drag the orange arrows), reveal angle. Window drawn as a frame with glass lines and end ticks. | Simple window symbol, no sill or reveal parameters. | 🟡 |
-| 2.4 | **Set size before placing** | Width/height preset in a top-left menu before you click. | Type a number while hovering. **Partial.** | 🟢 |
+| 2.2 | ✅ **More door types** | Bi-fold / double wardrobe doors (left of screenshot 1), double doors, sliding / pocket doors, plain doorway with no leaf, balcony door. | `OpeningKind = 'door' \| 'window'`, single leaf only. | 🟡 |
+| 2.3 | ✅ **Window details** | Sill projection/overhang, reveal depth (drag the orange arrows), reveal angle. Window drawn as a frame with glass lines and end ticks. | Simple window symbol, no sill or reveal parameters. | 🟡 |
+| 2.4 | ✅ **Set size before placing** | Width/height preset in a top-left menu before you click. | Type a number while hovering. **Partial.** | 🟢 |
 
 ---
 
@@ -56,8 +56,8 @@ Interior face lengths can come from `detectedRooms[].innerPolygon` edges, offset
 | # | Feature | RemPlanner | FloorSketch today | Effort |
 |---|---|---|---|---|
 | 3.1 | ✅ **Ceiling height** | Global room height, set from any room's marker. | None. | 🟢 |
-| 3.2 | **Wall / floor / ceiling areas per room** | Wall area net of openings, floor area, ceiling area, perimeter for skirting. | Area + perimeter of the floor polygon. | 🟡 (needs 2.1, 3.1) |
-| 3.3 | **Room types** | Balcony/loggia (no doors or windows allowed inside), floor zones, raised floor level. | Name only. | 🟡 |
+| 3.2 | ✅ **Wall / floor / ceiling areas per room** | Wall area net of openings, floor area, ceiling area, perimeter for skirting. | Area + perimeter of the floor polygon. | 🟡 (needs 2.1, 3.1) |
+| 3.3 | ✅ **Room types** | Balcony/loggia (no doors or windows allowed inside), floor zones, raised floor level. | Name only. | 🟡 |
 
 ---
 
@@ -65,10 +65,10 @@ Interior face lengths can come from `detectedRooms[].innerPolygon` edges, offset
 
 | # | Feature | RemPlanner | FloorSketch today | Effort |
 |---|---|---|---|---|
-| 4.1 | **Hatched wall fill** | Diagonal hatching on walls, the standard drafting look. | Solid fills that differ by wall type (`WallsLayer.vue`, `plan-svg.ts`). | 🟢 |
-| 4.2 | **Existing / new / demolished walls** | Demolition tab marks walls to remove. Partitions tab adds new walls in a separate style. | One wall state. | 🟡 (ties into 5) |
-| 4.3 | **Niches, columns, drywall (GKL) boxes** | Niche in a wall, GKL boxes with their own height. | None. | 🟡 |
-| 4.4 | **Wall height** | Comes from room height; GKL boxes have their own. | None. | 🟢 |
+| 4.1 | ✅ **Hatched wall fill** | Diagonal hatching on walls, the standard drafting look. | Solid fills that differ by wall type (`WallsLayer.vue`, `plan-svg.ts`). | 🟢 |
+| 4.2 | ✅ **Existing / new / demolished walls** | Demolition tab marks walls to remove. Partitions tab adds new walls in a separate style. | One wall state. | 🟡 (ties into 5) |
+| 4.3 | ✅ **Niches, columns, drywall (GKL) boxes** | Niche in a wall, GKL boxes with their own height. | None. | 🟡 |
+| 4.4 | ✅ **Wall height** | Comes from room height; GKL boxes have their own. | None. | 🟢 |
 | 4.5 | *Curved walls* | **Not supported in RemPlanner either.** Adding them would give FloorSketch an edge. | None. | 🔴 |
 
 ---

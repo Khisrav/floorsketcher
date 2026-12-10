@@ -1,4 +1,4 @@
-import type { AutoDimLayers, BlockKind, FloorDocument, LayerId, Opening } from './types'
+import type { AutoDimLayers, Block, BlockKind, DoorStyle, FloorDocument, LayerId, Opening, RoomType, WallStatus, WallType } from './types'
 
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'walls', label: 'Walls & rooms' },
@@ -21,15 +21,83 @@ export const BLOCK_DEFAULTS: Record<BlockKind, { width: number; depth: number; l
   sink: { width: 600, depth: 450, label: 'Sink' },
   bath: { width: 1700, depth: 750, label: 'Bath' },
   stove: { width: 600, depth: 600, label: 'Stove' },
+  column: { width: 400, depth: 400, label: 'Column' },
+  box: { width: 300, depth: 300, label: 'Drywall box' },
 }
+
+/** Building elements placed like furniture but drawn and layered with the walls. */
+export const STRUCTURAL_BLOCKS: ReadonlySet<BlockKind> = new Set(['column', 'box'])
+export const isStructural = (b: Pick<Block, 'kind'>) => STRUCTURAL_BLOCKS.has(b.kind)
+/** Document layer a block lives on: columns and drywall boxes go with the walls. */
+export const blockLayer = (b: Pick<Block, 'kind'>): LayerId => (isStructural(b) ? 'walls' : 'furniture')
+/** Height of a structural block: its own, else the ceiling (columns) or 1000 mm (boxes are usually low). */
+export const blockHeight = (b: Pick<Block, 'kind' | 'height'>, ceiling: number) => b.height ?? (b.kind === 'box' ? BOX_HEIGHT : ceiling)
+export const BOX_HEIGHT = 1000
 
 export const DOOR_HEIGHT = 2100
 export const WINDOW_HEIGHT = 1500
 export const WINDOW_SILL = 850
 export const CEILING_HEIGHT = 2700
 
-export const openingHeight = (o: Pick<Opening, 'kind' | 'height'>) => o.height ?? (o.kind === 'door' ? DOOR_HEIGHT : WINDOW_HEIGHT)
-export const openingSill = (o: Pick<Opening, 'sill'>) => o.sill ?? WINDOW_SILL
+export const DOOR_WIDTH = 900
+export const DOUBLE_DOOR_WIDTH = 1400
+export const WINDOW_WIDTH = 1200
+export const NICHE_WIDTH = 600
+
+export const openingHeight = (o: Pick<Opening, 'kind' | 'height'>) =>
+  o.height ?? (o.kind === 'window' ? WINDOW_HEIGHT : DOOR_HEIGHT)
+export const openingSill = (o: Pick<Opening, 'kind' | 'sill'>) => o.sill ?? (o.kind === 'niche' ? 0 : WINDOW_SILL)
+/** Niche depth, kept inside the wall (at least 10 mm of wall stays behind it). */
+export const nicheDepth = (o: Pick<Opening, 'depth'>, thickness: number) =>
+  Math.max(10, Math.min(o.depth ?? thickness / 2, thickness - 10))
+export const doorStyle = (o: Pick<Opening, 'style'>): DoorStyle => o.style ?? 'single'
+
+export const DOOR_STYLES: { id: DoorStyle; label: string }[] = [
+  { id: 'single', label: 'Single swing' },
+  { id: 'double', label: 'Double swing' },
+  { id: 'sliding', label: 'Sliding' },
+  { id: 'pocket', label: 'Pocket' },
+  { id: 'bifold', label: 'Bi-fold (wardrobe)' },
+  { id: 'balcony', label: 'Balcony (glazed)' },
+  { id: 'doorway', label: 'Doorway (no leaf)' },
+]
+/** Swing and sliding doors use hinge/side; a plain doorway has neither. */
+export const doorHasHinge = (s: DoorStyle) => s === 'single' || s === 'balcony' || s === 'sliding' || s === 'pocket'
+export const doorHasSide = (s: DoorStyle) => s !== 'doorway' && s !== 'pocket'
+
+export const ROOM_TYPES: { id: RoomType; label: string; factor: number }[] = [
+  { id: 'room', label: 'Room', factor: 1 },
+  { id: 'balcony', label: 'Balcony', factor: 0.3 },
+  { id: 'loggia', label: 'Loggia', factor: 0.5 },
+  { id: 'zone', label: 'Zone (part of a room)', factor: 0 },
+]
+/** Factor a room type's area counts with in the total (common BTI practice: balcony 0.3, loggia 0.5). */
+export const roomAreaFactor = (t: RoomType | undefined) => ROOM_TYPES.find((r) => r.id === (t ?? 'room'))!.factor
+
+export const WALL_STATUSES: { id: WallStatus; label: string }[] = [
+  { id: 'existing', label: 'Existing' },
+  { id: 'new', label: 'New' },
+  { id: 'demolish', label: 'To demolish' },
+]
+export const wallStatus = (w: { status?: WallStatus }): WallStatus => w.status ?? 'existing'
+
+/** How a wall is drawn: existing walls by type, new and to-be-demolished walls in their own style. */
+export type WallGroup = WallType | 'new' | 'demolish'
+export const wallGroup = (w: { type: WallType; status?: WallStatus }): WallGroup =>
+  w.status === 'demolish' ? 'demolish' : w.status === 'new' ? 'new' : w.type
+/** Drawing order (bottom first). */
+export const WALL_GROUPS: WallGroup[] = ['demolish', 'partition', 'interior', 'exterior', 'new']
+/**
+ * Hatching per wall group: line angle (degrees, SVG rotate) and spacing as a multiple of the base
+ * spacing. New walls are filled solid instead (null).
+ */
+export const WALL_HATCH: Record<WallGroup, { angle: number; k: number } | null> = {
+  exterior: { angle: 45, k: 1 },
+  interior: { angle: 45, k: 1.6 },
+  partition: { angle: -45, k: 1.6 },
+  demolish: { angle: 45, k: 2.2 },
+  new: null,
+}
 
 export const AUTO_DIM_LAYERS: { id: keyof AutoDimLayers; label: string }[] = [
   { id: 'overall', label: 'Overall sizes' },
@@ -57,6 +125,8 @@ export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {
       autoDimLayers: defaultAutoDimLayers(),
       hiddenAutoDims: [],
       ceilingHeight: CEILING_HEIGHT,
+      wallHatch: true,
+      defaultWallStatus: 'existing',
     },
     layers: {
       walls: { visible: true, locked: false },

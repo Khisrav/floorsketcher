@@ -2,10 +2,11 @@
 import { computed } from 'vue'
 import { useDocumentStore } from '../../stores/document'
 import { blockSymbol, blockTransform } from '../../model/blocks'
+import { isStructural } from '../../model/defaults'
 
 const doc = useDocumentStore()
 const items = computed(() =>
-  Object.values(doc.blocks).map((b) => ({
+  Object.values(doc.blocks).filter((b) => !isStructural(b)).map((b) => ({
     id: b.id,
     transform: blockTransform(b),
     hx: b.width / 2,

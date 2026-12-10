@@ -94,6 +94,26 @@ describe('automatic annotations', () => {
     expect(win.center.y).toBeLessThan(3900)
   })
 
+  it('niche tag, column and drywall box sizes', () => {
+    const p = plan({ autoDimLayers: { ...plan().settings.autoDimLayers, overall: false } })
+    // w1 runs +x along the top; side 1 (+y in y-down) is the room face
+    p.openings.nic = { id: 'nic', kind: 'niche', wallId: 'w1', offset: 1500, width: 600, hinge: 'start', side: 1, depth: 120 }
+    p.blocks.col = { id: 'col', kind: 'column', x: 500, y: 500, width: 400, depth: 400, rotation: 0, mirrored: false }
+    p.blocks.box = { id: 'box', kind: 'box', x: 2800, y: 3700, width: 300, depth: 300, rotation: 0, mirrored: false }
+    const r = computeAutoAnnotations(p)
+    expect(r.tags.find((t) => t.id === 'auto-otag:nic')?.text).toBe('niche 120  H=2100')
+    expect(r.tags.find((t) => t.id === 'auto-ssize:col')?.text).toBe('400×400')
+    expect(r.tags.find((t) => t.id === 'auto-ssize:box')?.text).toBe('300×300 H=1000')
+    // a niche on the room face does not split the outer face chain of its wall
+    const top = r.dims.filter((d) => d.id.startsWith('auto-ext:') && d.points.every((q) => Math.abs(q.y + 100) < 1))
+    expect(top).toHaveLength(1)
+    expect(top[0].points).toHaveLength(2)
+    // ...but it does split the room face it is cut into
+    expect(r.dims.some((d) => d.id.startsWith('auto-room:') && spans(d).includes(600))).toBe(true)
+    // structural sizes go with the walls layer
+    expect(visibleAutoAnnotations(r, (l) => l !== 'walls').tags.some((t) => t.id.startsWith('auto-ssize:'))).toBe(false)
+  })
+
   it('window reveal dims on both jambs', () => {
     const rev = computeAutoAnnotations(plan()).dims.filter((d) => d.id.startsWith('auto-reveal:'))
     expect(rev).toHaveLength(2)

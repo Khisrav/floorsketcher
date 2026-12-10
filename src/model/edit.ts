@@ -7,6 +7,7 @@ import { deleteWall, mergeNodes, planarize, splitWall, wallsAtNode } from './ops
 import { offsetAlongWall, openingFrame } from './openings'
 import { dimensionGeometry } from './dimensions'
 import { blockCorners } from './blocks'
+import { blockLayer } from './defaults'
 import { add, rad, rotate } from '../geometry/vec'
 import {
   type Affine,
@@ -343,11 +344,12 @@ function layerEditable(doc: DocumentStore, layer: LayerId) {
 /** Every editable entity on visible, unlocked layers (auto rooms excluded: their walls are included). */
 export function selectAllRefs(doc: DocumentStore): SelRef[] {
   const out: SelRef[] = []
-  const kinds: SelectableKind[] = ['walls', 'rooms', 'openings', 'blocks', 'texts', 'dimensions']
+  const kinds: SelectableKind[] = ['walls', 'rooms', 'openings', 'texts', 'dimensions']
   for (const k of kinds) {
     if (!layerEditable(doc, LAYER_OF[k])) continue
     for (const id in doc[k as 'walls']) out.push({ kind: k, id })
   }
+  for (const id in doc.blocks) if (layerEditable(doc, blockLayer(doc.blocks[id]))) out.push({ kind: 'blocks', id })
   return out
 }
 

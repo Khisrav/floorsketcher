@@ -28,7 +28,7 @@ export const wallTool: ToolDef = {
 
     const props = () => {
       const s = ctx.doc.settings
-      return { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType }
+      return { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType, status: s.defaultWallStatus }
     }
 
     function refFromSnap(r: SnapResult): PointRef {

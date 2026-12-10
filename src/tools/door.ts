@@ -12,14 +12,18 @@ import {
 } from '../model/openings'
 import { newId } from '../model/ids'
 import { formatLength } from '../model/units'
+import { openingHeight, openingSill } from '../model/defaults'
+import { pointInPolygon } from '../geometry/polygon'
 
 /**
- * Shared placement tool for doors and windows. Hover a wall to see a ghost centred on the cursor
+ * Shared placement tool for doors, windows and niches. Hover a wall to see a ghost centred on the cursor
  * projection (snaps to wall midpoint, else whole 10 mm). Door swings to the cursor's side of the
- * wall; hinge is on the wall-start side by default, Shift (or F) flips it. Type a width + Enter.
+ * wall; hinge is on the wall-start side by default, Shift (or F) flips it. A window's room side is
+ * the side facing a room (else the cursor's side); a niche is cut into the cursor's side. Size and
+ * type come from the tool options bar (tools.openingPresets); typing a width + Enter sets the width.
  */
 export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInstance {
-  let width = kind === 'door' ? 900 : 1200
+  const preset = () => ctx.tools.openingPresets[kind]
   let hinge: 'start' | 'end' = 'start'
   let cur: Vec2 | null = null
   let ghost: Opening | null = null
@@ -38,10 +42,12 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
       g.nodes[g.walls[hit.wallId].b].x - g.nodes[g.walls[hit.wallId].a].x,
       g.nodes[g.walls[hit.wallId].b].y - g.nodes[g.walls[hit.wallId].a].y,
     )
+    const p = preset()
+    const width = p.width
     const raw = snapOffset(hit.along, L, ctx.view.px(10))
     const off = resolveOffset(ctx.doc.openings, hit.wallId, clampOffset(raw, width, L), width, L)
     if (off === null) return null
-    return {
+    const o: Opening = {
       id: '',
       kind,
       wallId: hit.wallId,
@@ -50,6 +56,24 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
       hinge: effHinge(),
       side: sideOfWall(g, hit.wallId, cur),
     }
+    // store only what differs from the defaults
+    if (p.height !== openingHeight({ kind })) o.height = p.height
+    if (kind !== 'door' && p.sill !== openingSill({ kind })) o.sill = p.sill
+    if (kind === 'door' && p.style !== 'single') o.style = p.style
+    if (kind === 'niche' && p.depth > 0) o.depth = p.depth
+    if (kind === 'window') o.side = roomSide(o) ?? o.side
+    return o
+  }
+
+  /** The side of the wall that faces a room, when exactly one does. */
+  function roomSide(o: Opening): 1 | -1 | null {
+    const f = openingFrame(ctx.doc.graph, o)
+    if (!f) return null
+    const probe = (s: number) => add(f.center, scale(f.normal, s * (f.thickness / 2 + 200)))
+    const rooms = ctx.doc.detectedRooms
+    const inL = rooms.some((r) => pointInPolygon(probe(1), r.innerPolygon))
+    const inR = rooms.some((r) => pointInPolygon(probe(-1), r.innerPolygon))
+    return inL === inR ? null : inL ? 1 : -1
   }
 
   function refresh() {
@@ -95,7 +119,7 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
       const g = compute()
       if (!g) return
       const id = newId('o')
-      ctx.doc.transact(kind === 'door' ? 'Add door' : 'Add window', (tx) => {
+      ctx.doc.transact(kind === 'door' ? 'Add door' : kind === 'window' ? 'Add window' : 'Add niche', (tx) => {
         tx.set('openings', id, { ...g, id })
       })
       refresh()
@@ -110,7 +134,7 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     },
     acceptsNumeric: () => !!ghost,
     onNumericInput(mm: number) {
-      if (mm > 0) width = mm
+      if (mm > 0) preset().width = mm
       ctx.tools.input = ''
       refresh()
     },
@@ -128,4 +152,12 @@ export const doorTool: ToolDef = {
   icon: 'M5 20V4h8v16M13 4a12 12 0 0 1 6 12',
   hint: 'Click a wall to place a door · side of wall = swing side · Shift or F flips hinge · type width + Enter',
   create: (ctx) => createOpeningTool(ctx, 'door'),
+}
+
+export const nicheTool: ToolDef = {
+  id: 'niche',
+  label: 'Niche',
+  icon: 'M3 7h18v10H3zM9 17v-5h6v5',
+  hint: 'Click a wall face to cut a niche into it · set width, height and depth above · type width + Enter',
+  create: (ctx) => createOpeningTool(ctx, 'niche'),
 }

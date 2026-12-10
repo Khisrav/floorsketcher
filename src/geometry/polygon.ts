@@ -141,3 +141,42 @@ export function poleOfInaccessibility(pts: Vec2[], gridN = 24, refineSteps = 6):
   }
   return st.best
 }
+
+/**
+ * Hatch lines clipped to a polygon (even-odd): parallel lines at `angleDeg` (SVG rotate sense, y-down)
+ * spaced `spacing` apart on a grid anchored at the origin, so neighbouring polygons line up.
+ */
+export function hatchSegments(pts: Vec2[], spacing: number, angleDeg: number): { a: Vec2; b: Vec2 }[] {
+  if (pts.length < 3 || spacing <= 0) return []
+  const t = (angleDeg * Math.PI) / 180
+  // line direction u = rotate((0,1), t); scan along v = rotate((1,0), t)
+  const u = { x: -Math.sin(t), y: Math.cos(t) }
+  const v = { x: Math.cos(t), y: Math.sin(t) }
+  const local = pts.map((p) => ({ s: p.x * v.x + p.y * v.y, w: p.x * u.x + p.y * u.y }))
+  let lo = Infinity
+  let hi = -Infinity
+  for (const p of local) {
+    lo = Math.min(lo, p.s)
+    hi = Math.max(hi, p.s)
+  }
+  const out: { a: Vec2; b: Vec2 }[] = []
+  for (let k = Math.ceil(lo / spacing); k * spacing <= hi; k++) {
+    const s = k * spacing
+    const ws: number[] = []
+    for (let i = 0, j = local.length - 1; i < local.length; j = i++) {
+      const p = local[j]
+      const q = local[i]
+      if ((p.s <= s) === (q.s <= s)) continue
+      ws.push(p.w + ((s - p.s) / (q.s - p.s)) * (q.w - p.w))
+    }
+    ws.sort((x, y) => x - y)
+    for (let i = 0; i + 1 < ws.length; i += 2) {
+      if (ws[i + 1] - ws[i] < 1e-6) continue
+      out.push({
+        a: { x: s * v.x + ws[i] * u.x, y: s * v.y + ws[i] * u.y },
+        b: { x: s * v.x + ws[i + 1] * u.x, y: s * v.y + ws[i + 1] * u.y },
+      })
+    }
+  }
+  return out
+}

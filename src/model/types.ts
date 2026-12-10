@@ -26,31 +26,54 @@ export interface WallNode {
 
 export type WallType = 'exterior' | 'interior' | 'partition'
 
+/** Renovation status: kept as is, built new, or to be demolished (unset = existing). */
+export type WallStatus = 'existing' | 'new' | 'demolish'
+
 export interface Wall {
   id: Id
   a: Id // node id
   b: Id // node id
   thickness: number
   type: WallType
+  /** Unset = 'existing'. Walls to demolish are left out of room detection. */
+  status?: WallStatus
+  /** Wall height override (mm); falls back to DocSettings.ceilingHeight. */
+  height?: number
+}
+
+/**
+ * Room type. Balconies and loggias count towards the total area with a reduced factor; a zone is a
+ * part of a room (kitchen zone, wardrobe area) drawn as a dashed outline and left out of the totals.
+ */
+export type RoomType = 'room' | 'balcony' | 'loggia' | 'zone'
+
+/** Fields shared by hand-drawn rooms and the metadata of detected rooms. */
+export interface RoomProps {
+  /** Ceiling height override (mm); falls back to DocSettings.ceilingHeight. */
+  height?: number
+  /** Unset = 'room'. */
+  type?: RoomType
+  /** Floor level relative to the apartment floor (mm), e.g. +150 for a podium, -20 for a bathroom. */
+  floorLevel?: number
 }
 
 /** Hand-drawn room polygon (auto rooms are derived from walls, see RoomMeta). */
-export interface Room {
+export interface Room extends RoomProps {
   id: Id
   name: string
   points: Vec2[]
-  /** Ceiling height override (mm); falls back to DocSettings.ceilingHeight. */
-  height?: number
 }
 
 /** Metadata attached to an auto-detected room, keyed by its stable face key. */
-export interface RoomMeta {
+export interface RoomMeta extends RoomProps {
   name: string
-  /** Ceiling height override (mm); falls back to DocSettings.ceilingHeight. */
-  height?: number
 }
 
-export type OpeningKind = 'door' | 'window'
+/** A niche is a recess in one face of a wall that does not go through. */
+export type OpeningKind = 'door' | 'window' | 'niche'
+
+/** Door leaf arrangement (unset = 'single'). */
+export type DoorStyle = 'single' | 'double' | 'sliding' | 'pocket' | 'bifold' | 'doorway' | 'balcony'
 
 export interface Opening {
   id: Id
@@ -61,14 +84,25 @@ export interface Opening {
   width: number
   /** Door hinge side relative to wall direction a->b. */
   hinge: 'start' | 'end'
-  /** Which side of the wall the door swings into: +1 = left of a->b, -1 = right. */
+  /**
+   * Door: the side the leaf swings or slides into. Window: the room (interior) side, where the sill
+   * board is. Niche: the face the niche is cut into. +1 = left of a->b, -1 = right.
+   */
   side: 1 | -1
-  /** Opening height (mm). Defaults: door 2100, window 1500 (see defaults.ts). */
+  /** Opening height (mm). Defaults: door 2100, window 1500, niche 2100 (see defaults.ts). */
   height?: number
-  /** Window sill height above the floor (mm). Default 850. */
+  /** Height of the bottom above the floor (mm): window sill (default 850), niche (default 0). */
   sill?: number
-  /** Window reveal depth from the interior wall face to the frame (mm). Unset = no reveal dims. */
+  /** Window reveal depth from the interior wall face to the frame (mm). Unset = frame centred, no reveal dims. */
   reveal?: number
+  /** Window: splay of the interior reveals (degrees, 0 = square). */
+  revealAngle?: number
+  /** Window: how far the sill board projects into the room past the wall face (mm, 0/unset = none). */
+  sillDepth?: number
+  /** Door leaf arrangement. */
+  style?: DoorStyle
+  /** Niche depth from its face (mm). Default: half the wall thickness. */
+  depth?: number
 }
 
 export type DimensionKind = 'aligned' | 'horizontal' | 'vertical'
@@ -92,7 +126,7 @@ export interface TextNote {
   rotation: number // degrees
 }
 
-export type BlockKind = 'bed' | 'sofa' | 'table' | 'toilet' | 'sink' | 'bath' | 'stove'
+export type BlockKind = 'bed' | 'sofa' | 'table' | 'toilet' | 'sink' | 'bath' | 'stove' | 'column' | 'box'
 
 export interface Block {
   id: Id
@@ -103,6 +137,8 @@ export interface Block {
   depth: number
   rotation: number // degrees
   mirrored: boolean
+  /** Height (mm) of structural blocks (columns, drywall boxes). Columns default to the ceiling. */
+  height?: number
 }
 
 /** Categories of automatic (derived) dimensions and tags, each toggled separately. */
@@ -134,6 +170,10 @@ export interface DocSettings {
   hiddenAutoDims: string[]
   /** Default ceiling height of every room (mm). */
   ceilingHeight: number
+  /** Draw walls with diagonal hatching instead of a solid fill. */
+  wallHatch: boolean
+  /** Status of walls drawn with the wall tool. */
+  defaultWallStatus: WallStatus
 }
 
 export interface FloorDocument {

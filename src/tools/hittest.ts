@@ -8,6 +8,7 @@ import { openingFrame } from '../model/openings'
 import { dimensionGeometry } from '../model/dimensions'
 import { visibleAutoAnnotations } from '../model/autodims'
 import { refShapes, type Shape } from '../model/edit'
+import { blockLayer } from '../model/defaults'
 
 /**
  * Generic hit testing. Order = visual stacking from top: annotations, furniture, openings,
@@ -30,8 +31,10 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
       for (const s of g.segments) if (dist(closestOnSegment(p, s.a, s.b).point, p) <= tol * 1.5) return { kind: 'dimensions', id: d.id }
     }
   }
-  if (want('blocks')) {
+  // blocks live on the furniture layer, except columns and drywall boxes (walls layer)
+  if (!kinds || kinds.includes('blocks')) {
     for (const b of Object.values(doc.blocks).reverse()) {
+      if (!layerOk(doc, blockLayer(b))) continue
       const local = rotate(sub(p, b), -rad(b.rotation))
       if (Math.abs(local.x) <= b.width / 2 + tol && Math.abs(local.y) <= b.depth / 2 + tol) return { kind: 'blocks', id: b.id }
     }
@@ -177,7 +180,7 @@ export function queryRect(doc: DocumentStore, a: Vec2, b: Vec2, mode: 'window' |
     }
   }
   if (want('openings')) for (const id in doc.openings) test({ kind: 'openings', id })
-  if (want('blocks')) for (const id in doc.blocks) test({ kind: 'blocks', id })
+  if (!kinds || kinds.includes('blocks')) for (const id in doc.blocks) if (layerOk(doc, blockLayer(doc.blocks[id]))) test({ kind: 'blocks', id })
   if (want('texts')) for (const id in doc.texts) test({ kind: 'texts', id })
   if (want('dimensions')) for (const id in doc.dimensions) test({ kind: 'dimensions', id })
   if (want('rooms')) for (const id in doc.rooms) test({ kind: 'rooms', id }, false)

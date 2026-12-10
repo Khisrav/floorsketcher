@@ -1,9 +1,9 @@
 // Framework-free room helpers shared by RoomsLayer, RoomProps and export.
-import type { DocSettings, Room, RoomMeta, SelRef, Vec2 } from './types'
+import type { DocSettings, Room, RoomMeta, RoomType, SelRef, Vec2 } from './types'
 import type { DetectedRoom } from '../geometry/rooms'
 import { labelPoint, polygonArea, polygonBounds } from '../geometry/polygon'
 import { formatArea, formatLength } from './units'
-import { CEILING_HEIGHT } from './defaults'
+import { CEILING_HEIGHT, ROOM_TYPES } from './defaults'
 
 /** The parts of the document `allRooms` needs (the Pinia store satisfies this). */
 export interface RoomSource {
@@ -24,6 +24,9 @@ export interface UnifiedRoom {
   labelAt: Vec2
   /** Ceiling height (mm): the room's own, else the document default. */
   height: number
+  type: RoomType
+  /** Floor level relative to the apartment floor (mm, 0 = level). */
+  floorLevel: number
 }
 
 /** Next free "Room N" (N = 1 + highest existing "Room N" number, at least count+1 fallback avoided). */
@@ -38,19 +41,35 @@ export function nextRoomName(existingNames: Iterable<string>): string {
 
 /** Stable auto-numbering for unnamed auto rooms: index in key-sorted order. */
 export function autoRoomName(key: string, allKeys: string[], meta: Record<string, RoomMeta>): string {
-  const custom = meta[key]?.name?.trim()
+  const m = meta[key]
+  const custom = m?.name?.trim()
   if (custom) return custom
+  // unnamed balconies and loggias are called by their type
+  if (m?.type === 'balcony' || m?.type === 'loggia') return ROOM_TYPES.find((t) => t.id === m.type)!.label
   const sorted = [...allKeys].sort()
   return `Room ${sorted.indexOf(key) + 1}`
 }
 
-/** Label text for a room: name, area and (when `height` is given) the ceiling height tag "H=2700". */
+/** Floor level as a signed length: "+150", "-20" ('' when level). */
+export function formatLevel(mm: number, units: DocSettings['units']): string {
+  if (!mm) return ''
+  return (mm > 0 ? '+' : '−') + formatLength(Math.abs(mm), units)
+}
+
+/**
+ * Label text for a room: name, area and a third line with the ceiling height tag "H=2700" (when
+ * `height` is given) and the floor level "FL +150" (when not level).
+ */
 export function roomLabel(
   name: string,
   areaMm2: number,
   height?: { value: number; units: DocSettings['units'] },
+  level?: { value: number; units: DocSettings['units'] },
 ): { name: string; area: string; height: string } {
-  return { name, area: formatArea(areaMm2), height: height ? `H=${formatLength(height.value, height.units)}` : '' }
+  const parts: string[] = []
+  if (height) parts.push(`H=${formatLength(height.value, height.units)}`)
+  if (level && level.value) parts.push(`FL ${formatLevel(level.value, level.units)}`)
+  return { name, area: formatArea(areaMm2), height: parts.join('  ') }
 }
 
 /** Perimeter of a closed polygon. */
@@ -75,6 +94,9 @@ export function allRooms(src: RoomSource): UnifiedRoom[] {
       area: r.area,
       labelAt: labelPoint(r.innerPolygon),
       height: src.roomMeta[r.key]?.height ?? def,
+      // a detected room is never a zone (zones are drawn by hand inside rooms)
+      type: src.roomMeta[r.key]?.type === 'zone' ? 'room' : (src.roomMeta[r.key]?.type ?? 'room'),
+      floorLevel: src.roomMeta[r.key]?.floorLevel ?? 0,
     })
   }
   for (const r of Object.values(src.rooms)) {
@@ -87,6 +109,8 @@ export function allRooms(src: RoomSource): UnifiedRoom[] {
       area: polygonArea(r.points),
       labelAt: labelPoint(r.points),
       height: r.height ?? def,
+      type: r.type ?? 'room',
+      floorLevel: r.floorLevel ?? 0,
     })
   }
   return out

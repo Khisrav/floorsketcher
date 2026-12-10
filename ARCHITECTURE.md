@@ -19,7 +19,18 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   every wall attached to it. T-junctions/crossings split walls so walls only meet at nodes.
 - `ops.ts` — graph edits on a transaction: `addWall`, `splitWall`, `deleteWall`, `mergeNodes`, `healNode`, ...
 - `edit.ts` — selection-level edits (delete, move, rotate, mirror, copy...).
-- `openings.ts` — `openingFrame()` (geometry of an opening on its wall), `offsetAlongWall`, `sideOfWall`.
+- `openings.ts` — `openingFrame()` (geometry of an opening on its wall), `offsetAlongWall`, `sideOfWall`, and
+  `openingSymbol()`: the plan symbol (wall cut, lines, quarter arcs) of every door style (single, double, sliding,
+  pocket, bi-fold, balcony, doorway), of windows (frame at the reveal depth, glazing, splayed reveals, sill board)
+  and of niches (`kind: 'niche'`: a cut into one face, `side`, to `depth`). Shared by canvas, tools and export.
+- Walls carry an optional renovation `status` ('new' / 'demolish'); walls to demolish are left out of room
+  detection (`detectPlanRooms` in `geometry/rooms.ts`), so the rooms are the plan after the renovation.
+  Drawing groups and hatching per group: `wallGroup` / `WALL_HATCH` in `defaults.ts`.
+- Columns and drywall boxes are `Block`s of kind `column` / `box` (`isStructural`): placed and edited like
+  furniture, but drawn by `WallsLayer` and living on the walls layer (`blockLayer`).
+- Rooms (hand-drawn, or `RoomMeta` of detected ones) have optional `height`, `type` (room / balcony / loggia /
+  zone) and `floorLevel`. `quantities.ts` — `roomQuantities` (floor, ceiling, wall area net of openings,
+  skirting) and `planTotals` (balconies 0.3, loggias 0.5, zones left out).
 - `dimensions.ts` — `dimensionGeometry()` (lines, ticks, labels of a possibly chained dimension).
 - `units.ts` — `formatLength`, `formatArea`, `parseLength` (accepts "2.4m", "2400+150").
 - `autodims.ts` — automatic dimensions and tags, derived on every change and never stored (`doc.autoAnnotations`):
@@ -48,7 +59,8 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   `tx.setMeta('settings' | 'layers' | 'name', value)` for document-level values.
 - `history` — undo/redo stacks of transaction change-sets (`doc.undo()`, `doc.redo()`).
 - `selection` — `items: SelRef[]`, `hover`, `set/add/toggle/clear/has`.
-- `tool` — active tool id, `overlay` (transient tool graphics), `snap` indicator, `input` (dynamic-input buffer), `hint`.
+- `tool` — active tool id, `overlay` (transient tool graphics), `snap` indicator, `input` (dynamic-input buffer), `hint`,
+  `openingPresets` (size / type of the next door, window or niche, edited in `ToolOptions.vue` above the canvas).
 - `view` — `zoom` (px per mm), `pan`, `toScreen/toWorld/px`, grid, snap settings, theme, `shiftHeld`, `spaceHeld`.
 
 ## Tools (`src/tools`)
@@ -63,7 +75,9 @@ down/move/up handlers plus optional `onKeyDown`, `acceptsNumeric`/`onNumericInpu
 ## Canvas (`src/components/canvas`)
 
 `CanvasView.vue` owns pointer/wheel input and stacks layers. World layers (inside a `matrix(zoom,…)` group, use
-`vector-effect="non-scaling-stroke"` for hairlines): Rooms → Walls → Openings → Blocks → Annotations → Selection.
+`vector-effect="non-scaling-stroke"` for hairlines): Walls to demolish → Rooms → Walls (+ columns, boxes) →
+Openings → Blocks → Annotations → Selection. Wall hatching on the canvas uses SVG patterns whose spacing is
+quantised to zoom octaves; print/DXF export clips real hatch lines (`hatchSegments` in `geometry/polygon.ts`).
 Screen-space layers: Grid (below), Handles, Overlay (above).
 
 ## Persistence

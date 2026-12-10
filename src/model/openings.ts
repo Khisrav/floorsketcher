@@ -1,4 +1,5 @@
 import type { Opening, Vec2 } from './types'
+import { nicheDepth } from './defaults'
 import type { WallGraph } from '../geometry/walls'
 import { add, dist, norm, perp, scale, sub } from '../geometry/vec'
 
@@ -95,40 +96,180 @@ export interface SymbolArc {
 }
 export interface OpeningSymbol {
   kind: Opening['kind']
-  /** Polygon (4 points) that cuts the wall. */
+  /** Polygon that cuts the wall (4 points; 6 for a window with splayed reveals). */
   cut: Vec2[]
   /** Hairlines (jambs, door leaf, window glazing lines). */
   lines: SymbolLine[]
-  /** Door swing arc (empty for windows). */
+  /** Door swing arcs (quarter circles; empty for windows and niches). */
   arcs: SymbolArc[]
 }
+
+/** Frame depth of a window in a wall of thickness `t` (mm). */
+export const windowFrameDepth = (t: number) => Math.min(70, t * 0.45)
 
 /** Standard plan symbol of an opening in world coordinates (null if the wall is gone). */
 export function openingSymbol(g: WallGraph, o: Opening): OpeningSymbol | null {
   const f = openingFrame(g, o)
   if (!f) return null
+  if (o.kind === 'window') return windowSymbol(f, o)
+  if (o.kind === 'niche') return nicheSymbol(f, o)
+  return doorSymbol(f, o)
+}
+
+/** Point at `along` mm from the start jamb along the wall and `across` mm along the left normal. */
+function at(f: OpeningFrame, along: number, across: number): Vec2 {
+  return add(add(f.start, scale(f.dir, along)), scale(f.normal, across))
+}
+
+function seg(a: Vec2, b: Vec2): SymbolLine {
+  return { a, b }
+}
+
+/** Outline of a rectangle given by two along-ranges and two across-ranges, as 4 lines. */
+function box(f: OpeningFrame, a0: number, a1: number, c0: number, c1: number): SymbolLine[] {
+  const p = [at(f, a0, c0), at(f, a1, c0), at(f, a1, c1), at(f, a0, c1)]
+  return [seg(p[0], p[1]), seg(p[1], p[2]), seg(p[2], p[3]), seg(p[3], p[0])]
+}
+
+/** Quarter arc around `center` from `from` to `to` (both at `radius`). */
+function quarter(center: Vec2, from: Vec2, to: Vec2): SymbolArc {
+  const start = Math.atan2(from.y - center.y, from.x - center.x)
+  const cr = (from.x - center.x) * (to.y - center.y) - (from.y - center.y) * (to.x - center.x)
+  return { center, radius: dist(center, from), start, end: start + (cr >= 0 ? Math.PI / 2 : -Math.PI / 2), from, to }
+}
+
+function jambs(f: OpeningFrame, ht: number): SymbolLine[] {
+  return [seg(at(f, 0, ht), at(f, 0, -ht)), seg(at(f, f.width, ht), at(f, f.width, -ht))]
+}
+
+const LEAF = 40
+
+function doorSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   const ht = f.thickness / 2
-  const n = f.normal
-  const lines: SymbolLine[] = [
-    { a: add(f.start, scale(n, ht)), b: add(f.start, scale(n, -ht)) },
-    { a: add(f.end, scale(n, ht)), b: add(f.end, scale(n, -ht)) },
-  ]
+  const w = f.width
+  const s = o.side
+  const lines = jambs(f, ht)
   const arcs: SymbolArc[] = []
-  if (o.kind === 'door') {
-    const hinge = o.hinge === 'start' ? f.start : f.end
-    const free = o.hinge === 'start' ? f.end : f.start
-    const tip = add(hinge, scale(n, o.side * f.width))
-    lines.push({ a: hinge, b: tip })
-    const start = Math.atan2(tip.y - hinge.y, tip.x - hinge.x)
-    const cr = (tip.x - hinge.x) * (free.y - hinge.y) - (tip.y - hinge.y) * (free.x - hinge.x)
-    const end = start + (cr >= 0 ? Math.PI / 2 : -Math.PI / 2)
-    arcs.push({ center: hinge, radius: f.width, start, end, from: tip, to: free })
-  } else {
-    for (const k of [ht, ht / 3, -ht / 3, -ht]) {
-      lines.push({ a: add(f.start, scale(n, k)), b: add(f.end, scale(n, k)) })
+  const style = o.style ?? 'single'
+  // along-position of the hinge jamb and the direction (+1/-1) from it towards the free jamb
+  const h0 = o.hinge === 'start' ? 0 : w
+  const hd = o.hinge === 'start' ? 1 : -1
+  /** Swing leaf of length `len` hinged at along-position `a0`, closing towards direction `d`. */
+  const swing = (a0: number, d: number, len: number, glazed = false) => {
+    const hinge = at(f, a0, 0)
+    const tip = add(hinge, scale(f.normal, s * len))
+    lines.push(seg(hinge, tip))
+    if (glazed) {
+      const off = scale(f.dir, d * LEAF)
+      lines.push(seg(add(hinge, off), add(tip, off)), seg(tip, add(tip, off)))
     }
+    arcs.push(quarter(hinge, tip, at(f, a0 + d * len, 0)))
+  }
+  switch (style) {
+    case 'single':
+      swing(h0, hd, w)
+      break
+    case 'balcony':
+      swing(h0, hd, w, true)
+      // glazing line of the fixed frame across the opening
+      lines.push(seg(at(f, 0, 0), at(f, w, 0)))
+      break
+    case 'double':
+      swing(0, 1, w / 2)
+      swing(w, -1, w / 2)
+      break
+    case 'sliding': {
+      // a surface-mounted leaf in front of the wall face, sliding towards the hinge side
+      const c0 = s * (ht + 15)
+      const c1 = s * (ht + 15 + LEAF)
+      lines.push(...box(f, -50, w + 50, c0, c1))
+      const ay = s * (ht + 15 + LEAF + 90)
+      const a1 = w / 2 - hd * w * 0.3
+      lines.push(seg(at(f, w / 2 + hd * w * 0.1, ay), at(f, a1, ay)))
+      lines.push(seg(at(f, a1, ay), at(f, a1 + hd * 60, ay + s * 35)), seg(at(f, a1, ay), at(f, a1 + hd * 60, ay - s * 35)))
+      break
+    }
+    case 'pocket': {
+      // the leaf drawn half open, sliding into a pocket inside the wall on the hinge side
+      const hl = LEAF / 2
+      const a0 = h0 + hd * w / 2
+      const a1 = h0 - hd * w / 2
+      lines.push(...box(f, Math.min(a0, a1), Math.max(a0, a1), -hl, hl))
+      const p1 = h0 - hd * w
+      lines.push(seg(at(f, h0, hl + 15), at(f, p1, hl + 15)), seg(at(f, h0, -hl - 15), at(f, p1, -hl - 15)))
+      lines.push(seg(at(f, p1, hl + 15), at(f, p1, -hl - 15)))
+      break
+    }
+    case 'bifold': {
+      // two pairs of folding panels, each pair folded half open against its jamb
+      const p = w / 4
+      const out = s * p * Math.sqrt(3) / 2
+      for (const [a0, d] of [[0, 1], [w, -1]] as const) {
+        const apex = at(f, a0 + d * p / 2, out)
+        lines.push(seg(at(f, a0, 0), apex), seg(apex, at(f, a0 + d * p, 0)))
+      }
+      break
+    }
+    case 'doorway':
+      break
   }
   return { kind: o.kind, cut: f.rect, lines, arcs }
+}
+
+function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
+  const ht = f.thickness / 2
+  const w = f.width
+  const s = o.side // interior (room) side
+  const F = windowFrameDepth(f.thickness)
+  const reveal = o.reveal !== undefined && o.reveal > 0 ? Math.min(o.reveal, f.thickness - F) : ht - F / 2
+  const fi = s * (ht - reveal) // interior face of the frame
+  const fe = fi - s * F // exterior face of the frame
+  const splay = Math.tan(((Math.min(Math.max(o.revealAngle ?? 0, 0), 60)) * Math.PI) / 180) * reveal
+  const inner = s * ht
+  const outer = -s * ht
+  const lines: SymbolLine[] = [
+    // jambs: straight outside the frame, splayed between the frame and the room
+    seg(at(f, 0, outer), at(f, 0, fi)),
+    seg(at(f, w, outer), at(f, w, fi)),
+    seg(at(f, 0, fi), at(f, -splay, inner)),
+    seg(at(f, w, fi), at(f, w + splay, inner)),
+    // frame and glazing
+    seg(at(f, 0, fi), at(f, w, fi)),
+    seg(at(f, 0, fe), at(f, w, fe)),
+    seg(at(f, 0, (fi + fe) / 2), at(f, w, (fi + fe) / 2)),
+    // outside face (drip)
+    seg(at(f, 0, outer), at(f, w, outer)),
+  ]
+  const sd = o.sillDepth ?? 0
+  if (sd > 0) {
+    const over = 40 // the board runs a little past the reveals
+    const a0 = -splay - over
+    const a1 = w + splay + over
+    lines.push(seg(at(f, a0, inner), at(f, a0, inner + s * sd)), seg(at(f, a0, inner + s * sd), at(f, a1, inner + s * sd)))
+    lines.push(seg(at(f, a1, inner + s * sd), at(f, a1, inner)), seg(at(f, a0, inner), at(f, -splay, inner)), seg(at(f, w + splay, inner), at(f, a1, inner)))
+  }
+  lines.push(seg(at(f, -splay, inner), at(f, w + splay, inner)))
+  const cut = [at(f, 0, outer), at(f, w, outer), at(f, w, fi), at(f, w + splay, inner), at(f, -splay, inner), at(f, 0, fi)]
+  return { kind: o.kind, cut, lines, arcs: [] }
+}
+
+function nicheSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
+  const ht = f.thickness / 2
+  const w = f.width
+  const s = o.side
+  const back = s * (ht - nicheDepth(o, f.thickness))
+  const face = s * ht
+  const lines = [seg(at(f, 0, face), at(f, 0, back)), seg(at(f, 0, back), at(f, w, back)), seg(at(f, w, back), at(f, w, face))]
+  return { kind: o.kind, cut: [at(f, 0, face), at(f, w, face), at(f, w, back), at(f, 0, back)], lines, arcs: [] }
+}
+
+/** Corner points of an opening where it meets the wall faces (only the niche's own face for a niche). */
+export function openingFaceCorners(g: WallGraph, o: Opening): Vec2[] {
+  const f = openingFrame(g, o)
+  if (!f) return []
+  if (o.kind !== 'niche') return f.rect
+  const ht = (f.thickness / 2) * o.side
+  return [add(f.start, scale(f.normal, ht)), add(f.end, scale(f.normal, ht))]
 }
 
 /** Does [offset-width/2, offset+width/2] overlap another opening on the wall? */

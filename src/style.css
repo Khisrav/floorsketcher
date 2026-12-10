@@ -17,6 +17,9 @@
   --wall-fill-interior: #64748b;
   --wall-fill-partition: #94a3b8;
   --wall-stroke: #0f172a;
+  --wall-new: #d97706;
+  --wall-demolish: #dc2626;
+  --room-fill-balcony: rgba(16, 185, 129, 0.08);
   --room-fill: rgba(14, 165, 233, 0.05);
   --room-fill-hover: rgba(14, 165, 233, 0.12);
   --room-text: #334155;
@@ -47,6 +50,9 @@
   --wall-fill-interior: #94a3b8;
   --wall-fill-partition: #64748b;
   --wall-stroke: #f1f5f9;
+  --wall-new: #f59e0b;
+  --wall-demolish: #f87171;
+  --room-fill-balcony: rgba(52, 211, 153, 0.08);
   --room-fill: rgba(56, 189, 248, 0.05);
   --room-fill-hover: rgba(56, 189, 248, 0.12);
   --room-text: #cbd5e1;

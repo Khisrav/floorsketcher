@@ -26,7 +26,8 @@ const paths = computed(() => {
 
 <template>
   <g class="openings">
-    <path :d="paths.cut" fill="var(--canvas-bg)" stroke="var(--canvas-bg)" stroke-width="1.5" vector-effect="non-scaling-stroke" />
+    <!-- the cut's stroke also erases the (hatched) walls' outline running across the opening -->
+    <path :d="paths.cut" fill="var(--canvas-bg)" stroke="var(--canvas-bg)" stroke-width="3" vector-effect="non-scaling-stroke" />
     <path :d="paths.lines" fill="none" stroke="var(--opening)" stroke-width="1" vector-effect="non-scaling-stroke" />
     <path :d="paths.arcs" fill="none" stroke="var(--opening)" stroke-width="0.75" vector-effect="non-scaling-stroke" />
   </g>

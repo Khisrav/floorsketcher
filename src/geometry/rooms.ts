@@ -1,6 +1,6 @@
 import type { Id, Vec2 } from '../model/types'
 import type { WallGraph, WallJoins, WallOutline } from './walls'
-import { computeWallJoins, getWallJoins } from './walls'
+import { computeWallJoins, computeWallOutlines, getWallJoins } from './walls'
 
 export interface DetectedRoom {
   /** Stable key: the face's node ids rotated so the smallest id is first, joined by ',' (direction-normalised). */
@@ -15,6 +15,20 @@ export interface DetectedRoom {
   area: number
   /** Wall ids around the face, in traversal order (wallIds[i] leads from nodeIds[i-1] to nodeIds[i]). */
   wallIds: Id[]
+}
+
+/**
+ * Rooms of the plan as it will be after the renovation: walls marked for demolition do not bound rooms
+ * (the room runs through them). Same as detectRooms when no wall is marked.
+ */
+export function detectPlanRooms(g: WallGraph, outlines: Map<Id, WallOutline>): DetectedRoom[] {
+  let any = false
+  for (const id in g.walls) if (g.walls[id].status === 'demolish') { any = true; break }
+  if (!any) return detectRooms(g, outlines)
+  const walls: WallGraph['walls'] = {}
+  for (const id in g.walls) if (g.walls[id].status !== 'demolish') walls[id] = g.walls[id]
+  const kept = { nodes: g.nodes, walls }
+  return detectRooms(kept, computeWallOutlines(kept))
 }
 
 /** Faces with a clear area below this (mm²) are discarded (0.1 m²). */

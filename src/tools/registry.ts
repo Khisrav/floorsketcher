@@ -3,7 +3,7 @@ import { selectTool } from './select'
 import { wallTool } from './wall'
 import { roomRectTool } from './room-rect'
 import { roomPolyTool } from './room-poly'
-import { doorTool } from './door'
+import { doorTool, nicheTool } from './door'
 import { windowTool } from './window'
 import { dimensionTool } from './dimension'
 import { textTool } from './text'
@@ -19,6 +19,7 @@ export const TOOLS: ToolDef[] = [
   roomPolyTool,
   doorTool,
   windowTool,
+  nicheTool,
   dimensionTool,
   textTool,
   measureTool,

@@ -13,6 +13,7 @@ import AnnotationsLayer from './AnnotationsLayer.vue'
 import SelectionLayer from './SelectionLayer.vue'
 import OverlayLayer from './OverlayLayer.vue'
 import HandlesLayer from './HandlesLayer.vue'
+import ToolOptions from '../ToolOptions.vue'
 
 const view = useViewStore()
 const tools = useToolStore()
@@ -117,6 +118,7 @@ onBeforeUnmount(() => ro?.disconnect())
     >
       <GridLayer v-if="view.showGrid" />
       <g :transform="worldTransform">
+        <WallsLayer v-if="doc.layers.walls.visible" part="demolish" />
         <RoomsLayer v-if="doc.layers.walls.visible" />
         <WallsLayer v-if="doc.layers.walls.visible" />
         <OpeningsLayer v-if="doc.layers.openings.visible" />
@@ -127,6 +129,7 @@ onBeforeUnmount(() => ro?.disconnect())
       <HandlesLayer />
       <OverlayLayer />
     </svg>
+    <ToolOptions />
     <div
       v-if="tools.hint"
       class="pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-slate-900/80 px-3 py-1 text-[12px] text-slate-100 shadow-lg backdrop-blur dark:bg-slate-100/85 dark:text-slate-900"

@@ -3,8 +3,8 @@ import { computed } from 'vue'
 import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { clampOffset, overlapsOpening } from '../../model/openings'
-import { openingHeight, openingSill } from '../../model/defaults'
-import type { Opening } from '../../model/types'
+import { DOOR_STYLES, doorHasHinge, doorHasSide, doorStyle, nicheDepth, openingHeight, openingSill } from '../../model/defaults'
+import type { DoorStyle, Opening } from '../../model/types'
 
 const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
@@ -30,20 +30,29 @@ const setWidth = (w: number) => apply('Set opening width', w, offset.value)
 const setOffset = (v: number) => apply('Move opening', o.value!.width, v)
 const setFromStart = (v: number) => apply('Move opening', o.value!.width, v + o.value!.width / 2)
 const setFromEnd = (v: number) => apply('Move opening', o.value!.width, wallLength.value - v - o.value!.width / 2)
-function setField(label: string, p: Partial<Pick<Opening, 'height' | 'sill' | 'reveal'>>) {
+const thickness = computed(() => (o.value ? (doc.walls[o.value.wallId]?.thickness ?? 0) : 0))
+const style = computed(() => (o.value ? doorStyle(o.value) : 'single'))
+const TITLE = { door: 'Door', window: 'Window', niche: 'Niche' }
+function setField(label: string, p: Partial<Pick<Opening, 'height' | 'sill' | 'reveal' | 'revealAngle' | 'sillDepth' | 'depth' | 'style'>>) {
   doc.transact(label, (tx) => tx.patch('openings', props.id, p))
 }
 function setHinge(h: 'start' | 'end') {
   doc.transact('Flip hinge', (tx) => tx.patch('openings', props.id, { hinge: h }))
 }
 function flipSide() {
-  doc.transact('Flip swing side', (tx) => tx.patch('openings', props.id, { side: o.value!.side === 1 ? -1 : 1 }))
+  doc.transact('Flip side', (tx) => tx.patch('openings', props.id, { side: o.value!.side === 1 ? -1 : 1 }))
 }
 </script>
 
 <template>
   <div v-if="o">
-    <div class="panel-title">{{ o.kind === 'door' ? 'Door' : 'Window' }}</div>
+    <div class="panel-title">{{ TITLE[o.kind] }}</div>
+    <div v-if="o.kind === 'door'" class="field">
+      <span class="field-label">Type</span>
+      <select class="input" :value="style" @change="setField('Door type', { style: ($event.target as HTMLSelectElement).value as DoorStyle })">
+        <option v-for="d in DOOR_STYLES" :key="d.id" :value="d.id">{{ d.label }}</option>
+      </select>
+    </div>
     <div class="field">
       <span class="field-label">Width</span>
       <NumberField :model-value="o.width" :units="units" :min="100" @update:model-value="setWidth" />
@@ -64,26 +73,48 @@ function flipSide() {
       <span class="field-label">Height</span>
       <NumberField :model-value="openingHeight(o)" :units="units" :min="100" @update:model-value="(v) => setField('Set opening height', { height: v })" />
     </div>
+    <div v-if="o.kind !== 'door'" class="field">
+      <span class="field-label">{{ o.kind === 'window' ? 'Sill height' : 'From floor' }}</span>
+      <NumberField :model-value="openingSill(o)" :units="units" :min="0" @update:model-value="(v) => setField('Set sill height', { sill: v })" />
+    </div>
     <template v-if="o.kind === 'window'">
-      <div class="field">
-        <span class="field-label">Sill height</span>
-        <NumberField :model-value="openingSill(o)" :units="units" :min="0" @update:model-value="(v) => setField('Set sill height', { sill: v })" />
-      </div>
-      <div class="field" title="Depth from the interior wall face to the window frame (0 = none)">
+      <div class="field" title="Depth from the interior wall face to the window frame (0 = frame centred in the wall)">
         <span class="field-label">Reveal</span>
         <NumberField :model-value="o.reveal ?? 0" :units="units" :min="0" @update:model-value="(v) => setField('Set reveal depth', { reveal: v || undefined })" />
       </div>
+      <div class="field" title="Splay of the interior reveals (0° = square)">
+        <span class="field-label">Reveal angle</span>
+        <NumberField :model-value="o.revealAngle ?? 0" kind="number" suffix="°" :min="0" :max="60" @update:model-value="(v) => setField('Set reveal angle', { revealAngle: v || undefined })" />
+      </div>
+      <div class="field" title="How far the window sill board projects into the room past the wall face (0 = none)">
+        <span class="field-label">Sill board</span>
+        <NumberField :model-value="o.sillDepth ?? 0" :units="units" :min="0" @update:model-value="(v) => setField('Set sill board', { sillDepth: v || undefined })" />
+      </div>
+      <div class="field">
+        <span class="field-label">Room side</span>
+        <button class="input" type="button" title="Which side of the wall faces the room (where the sill board is)" @click="flipSide">Flip side</button>
+      </div>
+    </template>
+    <template v-if="o.kind === 'niche'">
+      <div class="field">
+        <span class="field-label">Depth</span>
+        <NumberField :model-value="nicheDepth(o, thickness)" :units="units" :min="10" :max="thickness - 10" @update:model-value="(v) => setField('Set niche depth', { depth: v })" />
+      </div>
+      <div class="field">
+        <span class="field-label">Face</span>
+        <button class="input" type="button" title="Move the niche to the other face of the wall" @click="flipSide">Flip side</button>
+      </div>
     </template>
     <template v-if="o.kind === 'door'">
-      <div class="field">
-        <span class="field-label">Hinge</span>
+      <div v-if="doorHasHinge(style)" class="field">
+        <span class="field-label">{{ style === 'sliding' || style === 'pocket' ? 'Opens to' : 'Hinge' }}</span>
         <select class="input" :value="o.hinge" @change="setHinge(($event.target as HTMLSelectElement).value as 'start' | 'end')">
           <option value="start">Start</option>
           <option value="end">End</option>
         </select>
       </div>
-      <div class="field">
-        <span class="field-label">Swing</span>
+      <div v-if="doorHasSide(style)" class="field">
+        <span class="field-label">{{ style === 'sliding' ? 'Track' : 'Swing' }}</span>
         <button class="input" type="button" @click="flipSide">Flip side</button>
       </div>
     </template>

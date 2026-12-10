@@ -7,8 +7,10 @@
 // Text sizes: world text sizes (rooms 250/180, dimensions 180, notes 250 ...) are what the canvas shows at
 // 1:100, i.e. ~2.5 mm on paper. At other scales they are multiplied by scale/100 so paper text height stays
 // the same (1:50 -> half the world size -> still 2.5 mm on paper).
-import type { FloorDocument, WallType } from '../model/types'
+import type { FloorDocument } from '../model/types'
 import { buildScene, type Scene } from './scene'
+import { WALL_GROUPS, WALL_HATCH, type WallGroup } from '../model/defaults'
+import { hatchSegments } from '../geometry/polygon'
 
 export type PlanScale = 50 | 100
 export type PaperChoice = 'fit' | 'A4' | 'A3'
@@ -41,7 +43,15 @@ const TB_GAP = 5
 const HAIR = 0.18
 const WALL_STROKE = 0.35
 
-const WALL_FILL: Record<WallType, string> = { exterior: '#111111', interior: '#333333', partition: '#555555' }
+const WALL_FILL: Record<WallGroup, string> = {
+  exterior: '#111111',
+  interior: '#333333',
+  partition: '#555555',
+  new: '#b45309',
+  demolish: '#cc0000',
+}
+/** Hatch spacing at k = 1, in paper mm. */
+const HATCH_MM = 1.2
 
 export function escapeXml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!)
@@ -63,32 +73,62 @@ function drawScene(s: Scene, scale: number): string {
   const out: string[] = []
   const font = 'font-family="Arial, Helvetica, sans-serif"'
 
-  // rooms
-  if (s.rooms.length) {
-    out.push('<g class="rooms">')
-    for (const r of s.rooms) {
-      const ns = r.size.name * k
-      const as = r.size.area * k
-      out.push(`<path d="${pathOf(r.polygon)}" fill="#f2f2f2" stroke="none"/>`)
-      out.push(
-        `<text x="${r2(r.at.x)}" y="${r2(r.at.y)}" text-anchor="middle" fill="#000" ${font} font-size="${r2(ns)}" font-weight="700">` +
-          `<tspan x="${r2(r.at.x)}" dy="${r2(-ns * 0.15)}">${escapeXml(r.name)}</tspan>` +
-          `<tspan x="${r2(r.at.x)}" dy="${r2(ns * 0.15 + as * 1.05)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.areaText)}</tspan>` +
-          (r.heightText ? `<tspan x="${r2(r.at.x)}" dy="${r2(as * 1.15)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.heightText)}</tspan>` : '') +
-          `</text>`,
-      )
-    }
-    out.push('</g>')
-  }
-
-  // walls: one path per wall type
-  const byType: Record<WallType, string[]> = { exterior: [], interior: [], partition: [] }
-  for (const w of s.walls) byType[w.type].push(pathOf(w.polygon))
-  for (const t of ['partition', 'interior', 'exterior'] as WallType[]) {
-    if (!byType[t].length) continue
-    out.push(
-      `<path class="wall wall-${t}" d="${byType[t].join('')}" fill="${WALL_FILL[t]}" stroke="${WALL_FILL[t]}" stroke-width="${mm(WALL_STROKE)}" stroke-linejoin="round" fill-rule="nonzero"/>`,
+  // room fills, then walls to demolish (beneath the labels of the rooms they run through), then labels
+  const roomFills: string[] = []
+  const roomLabels: string[] = []
+  for (const r of s.rooms) {
+    const ns = r.size.name * k
+    const as = r.size.area * k
+    if (r.type === 'zone')
+      roomFills.push(`<path d="${pathOf(r.polygon)}" fill="none" stroke="#666" stroke-width="${mm(HAIR)}" stroke-dasharray="${mm(2)} ${mm(1)} ${mm(0.5)} ${mm(1)}"/>`)
+    else roomFills.push(`<path d="${pathOf(r.polygon)}" fill="${r.type === 'room' ? '#f2f2f2' : '#e6f4ec'}" stroke="none"/>`)
+    roomLabels.push(
+      `<text x="${r2(r.at.x)}" y="${r2(r.at.y)}" text-anchor="middle" fill="#000" ${font} font-size="${r2(ns)}" font-weight="700">` +
+        `<tspan x="${r2(r.at.x)}" dy="${r2(-ns * 0.15)}">${escapeXml(r.name)}</tspan>` +
+        `<tspan x="${r2(r.at.x)}" dy="${r2(ns * 0.15 + as * 1.05)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.areaText)}</tspan>` +
+        (r.heightText ? `<tspan x="${r2(r.at.x)}" dy="${r2(as * 1.15)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.heightText)}</tspan>` : '') +
+        `</text>`,
     )
+  }
+  if (s.rooms.length) out.push('<g class="rooms">', ...roomFills, '</g>')
+
+  // walls: one path per drawing group; hatching is real clipped lines (patterns do not survive print/PDF well)
+  const byGroup = Object.fromEntries(WALL_GROUPS.map((g) => [g, [] as typeof s.walls])) as Record<WallGroup, typeof s.walls>
+  for (const w of s.walls) byGroup[w.group].push(w)
+  const hatchOf = (polys: { polygon: { x: number; y: number }[] }[], g: WallGroup) => {
+    const h = WALL_HATCH[g]!
+    let d = ''
+    for (const p of polys) for (const l of hatchSegments(p.polygon, mm(HATCH_MM * h.k), h.angle)) d += `M${r2(l.a.x)} ${r2(l.a.y)}L${r2(l.b.x)} ${r2(l.b.y)}`
+    return d
+  }
+  for (const g of WALL_GROUPS) {
+    const ws = byGroup[g]
+    if (g === 'partition' && roomLabels.length) out.push('<g class="room-labels">', ...roomLabels, '</g>')
+    if (!ws.length) continue
+    const d = ws.map((w) => pathOf(w.polygon)).join('')
+    const c = WALL_FILL[g]
+    if (g === 'demolish') {
+      if (s.hatch) out.push(`<path d="${hatchOf(ws, g)}" fill="none" stroke="${c}" stroke-width="${mm(HAIR)}"/>`)
+      out.push(`<path class="wall wall-${g}" d="${d}" fill="none" stroke="${c}" stroke-width="${mm(WALL_STROKE)}" stroke-dasharray="${mm(2)} ${mm(1.2)}" stroke-linejoin="round"/>`)
+    } else if (s.hatch && WALL_HATCH[g]) {
+      // outline at double width under an opaque fill: joints inside a group disappear
+      out.push(`<path d="${d}" fill="none" stroke="${c}" stroke-width="${mm(WALL_STROKE * 2)}" stroke-linejoin="round"/>`)
+      out.push(`<path class="wall wall-${g}" d="${d}" fill="#fff" stroke="none" fill-rule="nonzero"/>`)
+      out.push(`<path d="${hatchOf(ws, g)}" fill="none" stroke="${c}" stroke-width="${mm(HAIR)}"/>`)
+    } else {
+      out.push(`<path class="wall wall-${g}" d="${d}" fill="${c}" stroke="${c}" stroke-width="${mm(WALL_STROKE)}" stroke-linejoin="round" fill-rule="nonzero"/>`)
+    }
+  }
+  // columns (hatched like exterior walls) and drywall boxes (crossed)
+  for (const st of s.structure) {
+    const d = pathOf(st.polygon)
+    if (st.kind === 'column') {
+      out.push(`<path d="${d}" fill="${s.hatch ? '#fff' : WALL_FILL.exterior}" stroke="#111" stroke-width="${mm(WALL_STROKE)}"/>`)
+      if (s.hatch) out.push(`<path d="${hatchOf([st], 'exterior')}" fill="none" stroke="#111" stroke-width="${mm(HAIR)}"/>`)
+    } else {
+      const p = st.polygon
+      out.push(`<path d="${d}M${r2(p[0].x)} ${r2(p[0].y)}L${r2(p[2].x)} ${r2(p[2].y)}M${r2(p[1].x)} ${r2(p[1].y)}L${r2(p[3].x)} ${r2(p[3].y)}" fill="#fff" stroke="#333" stroke-width="${mm(HAIR * 1.5)}"/>`)
+    }
   }
 
   // openings
@@ -103,7 +143,8 @@ function drawScene(s: Scene, scale: number): string {
         arcs.push(`M${r2(a.from.x)} ${r2(a.from.y)}A${r2(a.radius)} ${r2(a.radius)} 0 0 ${a.end > a.start ? 1 : 0} ${r2(a.to.x)} ${r2(a.to.y)}`)
     }
     out.push('<g class="openings">')
-    out.push(`<path d="${cut.join('')}" fill="#fff" stroke="#fff" stroke-width="${mm(WALL_STROKE)}"/>`)
+    // the stroke also erases the wall outline running across the opening
+    out.push(`<path d="${cut.join('')}" fill="#fff" stroke="#fff" stroke-width="${mm(WALL_STROKE * 2.2)}"/>`)
     out.push(`<path d="${lines.join('')}" fill="none" stroke="#000" stroke-width="${mm(HAIR)}"/>`)
     if (arcs.length) out.push(`<path d="${arcs.join('')}" fill="none" stroke="#000" stroke-width="${mm(HAIR)}"/>`)
     out.push('</g>')

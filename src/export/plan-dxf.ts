@@ -1,5 +1,6 @@
 // DXF export via maker.js. World mm; DXF is y-up so every y is negated.
-// Layers: WALLS, OPENINGS, FURNITURE, ROOMS, DIMENSIONS, ANNOTATIONS.
+// Layers: WALLS, WALLS_NEW, WALLS_DEMOLISH, HATCH, OPENINGS, FURNITURE, ROOMS, DIMENSIONS, ANNOTATIONS.
+// Hatching is written as plain LINEs on HATCH (maker.js has no HATCH entity).
 // maker.js writes lines/arcs as LINE/ARC and connected chains as (old-style) POLYLINE entities (it has no
 // LWPOLYLINE writer), and captions as TEXT. TEXT height is per layer (not per entity), so annotation
 // notes of different sizes all use one height (the median-ish default of 250 mm), and the multi-line
@@ -7,16 +8,23 @@
 import makerjs from 'makerjs'
 import type { FloorDocument, Vec2 } from '../model/types'
 import { buildScene } from './scene'
+import { WALL_HATCH, type WallGroup } from '../model/defaults'
+import { hatchSegments } from '../geometry/polygon'
 
 type Pt = [number, number]
 const P = (p: Vec2): Pt => [p.x, -p.y]
 const deg = (r: number) => (r * 180) / Math.PI
 const norm360 = (a: number) => ((a % 360) + 360) % 360
 
-export const DXF_LAYERS = ['WALLS', 'OPENINGS', 'FURNITURE', 'ROOMS', 'DIMENSIONS', 'ANNOTATIONS'] as const
+export const DXF_LAYERS = ['WALLS', 'WALLS_NEW', 'WALLS_DEMOLISH', 'HATCH', 'OPENINGS', 'FURNITURE', 'ROOMS', 'DIMENSIONS', 'ANNOTATIONS'] as const
+/** Hatch spacing at k = 1 (world mm: 1.2 mm on paper at 1:100). */
+const HATCH_SPACING = 120
 
 const LAYER_OPTIONS = {
   WALLS: { color: 7 },
+  WALLS_NEW: { color: 30 },
+  WALLS_DEMOLISH: { color: 1 },
+  HATCH: { color: 8 },
   OPENINGS: { color: 3 },
   FURNITURE: { color: 8 },
   ROOMS: { color: 5, fontSize: 200 },
@@ -61,10 +69,27 @@ export function generateDxf(doc: FloorDocument): string {
   // make sure every layer exists (and shows up in the LAYER table)
   for (const l of DXF_LAYERS) models[l] = { layer: l, models: {} }
 
+  const WALL_LAYER: Record<WallGroup, string> = { exterior: 'WALLS', interior: 'WALLS', partition: 'WALLS', new: 'WALLS_NEW', demolish: 'WALLS_DEMOLISH' }
+  const hatch = (poly: Vec2[], g: WallGroup, name: string) => {
+    const h = WALL_HATCH[g]
+    if (!scene.hatch || !h) return
+    const paths: Record<string, makerjs.IPath> = {}
+    hatchSegments(poly, HATCH_SPACING * h.k, h.angle).forEach((l, j) => (paths['h' + j] = line(P(l.a), P(l.b), 'HATCH')))
+    add('HATCH', name, { paths })
+  }
   scene.walls.forEach((w, i) => {
     const pts = dedupe(w.polygon.map(P))
     if (pts.length < 3) return
-    add('WALLS', 'w' + i, new makerjs.models.ConnectTheDots(true, pts))
+    add(WALL_LAYER[w.group], 'w' + i, new makerjs.models.ConnectTheDots(true, pts))
+    hatch(w.polygon, w.group, 'w' + i)
+  })
+  scene.structure.forEach((st, i) => {
+    const pts = dedupe(st.polygon.map(P))
+    if (pts.length < 3) return
+    const m: makerjs.IModel = new makerjs.models.ConnectTheDots(true, pts)
+    if (st.kind === 'box' && pts.length === 4) m.paths = { ...m.paths, x0: line(pts[0]!, pts[2]!, 'WALLS'), x1: line(pts[1]!, pts[3]!, 'WALLS') }
+    add('WALLS', 's' + i, m)
+    if (st.kind === 'column') hatch(st.polygon, 'exterior', 's' + i)
   })
 
   scene.openings.forEach((o, i) => {
@@ -72,7 +97,7 @@ export function generateDxf(doc: FloorDocument): string {
     const cut = dedupe(o.cut.map(P))
     // the cut rectangle's long edges are the wall faces: drawing them closes the opening
     o.lines.forEach((l, j) => (paths['l' + j] = line(P(l.a), P(l.b), 'OPENINGS')))
-    if (cut.length === 4) {
+    if (cut.length === 4 && o.kind !== 'niche') {
       paths.c0 = line(cut[0]!, cut[1]!, 'OPENINGS')
       paths.c1 = line(cut[2]!, cut[3]!, 'OPENINGS')
     }

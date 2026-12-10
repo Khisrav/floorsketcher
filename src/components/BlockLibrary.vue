@@ -4,7 +4,7 @@ import Icon from './Icon.vue'
 import { ICONS } from './icons'
 import { useToolStore } from '../stores/tool'
 import { useToolEngine } from '../tools/engine'
-import { BLOCK_DEFAULTS } from '../model/defaults'
+import { BLOCK_DEFAULTS, isStructural } from '../model/defaults'
 import { blockSymbol } from '../model/blocks'
 import type { BlockKind } from '../model/types'
 
@@ -23,6 +23,10 @@ const items = (Object.keys(BLOCK_DEFAULTS) as BlockKind[]).map((kind) => {
     paths: blockSymbol(kind, width, depth),
   }
 })
+const sections = [
+  { title: 'Furniture', items: items.filter((i) => !isStructural(i)) },
+  { title: 'Structure', items: items.filter((i) => isStructural(i)) },
+]
 
 function pick(kind: BlockKind) {
   tools.blockKind = kind
@@ -77,10 +81,11 @@ onBeforeUnmount(() => {
       role="dialog"
       aria-label="Furniture library"
     >
-      <div class="panel-title">Furniture</div>
+      <template v-for="sec in sections" :key="sec.title">
+      <div class="panel-title">{{ sec.title }}</div>
       <div class="grid grid-cols-3 gap-1.5">
         <button
-          v-for="it in items"
+          v-for="it in sec.items"
           :key="it.kind"
           class="flex flex-col items-center gap-1 rounded-md border p-1.5 text-[11px] text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
           :class="tools.active === 'block' && tools.blockKind === it.kind ? 'border-sky-400' : 'border-transparent'"
@@ -99,6 +104,7 @@ onBeforeUnmount(() => {
           {{ it.label }}
         </button>
       </div>
+      </template>
     </div>
   </div>
 </template>

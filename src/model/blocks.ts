@@ -139,6 +139,18 @@ export function blockSymbol(kind: BlockKind, width: number, depth: number): Symb
       }
       break
     }
+    case 'column': {
+      // a few hatch lines (the canvas and print draw columns with the wall hatch instead)
+      const k = m / 4
+      for (let t = -w - d; t <= w + d; t += k) {
+        const x0 = Math.max(-hx, t - hy), x1 = Math.min(hx, t + hy)
+        if (x1 - x0 > 1) out.push({ d: line(x0, x0 - t, x1, x1 - t) })
+      }
+      break
+    }
+    case 'box':
+      out.push({ d: line(-hx, -hy, hx, hy) }, { d: line(hx, -hy, -hx, hy) })
+      break
   }
   return out
 }

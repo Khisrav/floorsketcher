@@ -3,7 +3,7 @@ import { computed, markRaw, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import { createEmptyDoc } from '../model/defaults'
 import type { Collection, DocSettings, EntityOf, FloorDocument, LayerId, LayerState } from '../model/types'
 import { computeWallOutlines, type WallGraph } from '../geometry/walls'
-import { detectRooms, type DetectedRoom } from '../geometry/rooms'
+import { detectPlanRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
 import { computeAutoAnnotations } from '../model/autodims'
@@ -244,7 +244,7 @@ export const useDocumentStore = defineStore('document', () => {
     void graphRevision.value
     return computeWallOutlines(graph)
   })
-  const detectedRooms = computed(() => detectRooms(graph, outlines.value))
+  const detectedRooms = computed(() => detectPlanRooms(graph, outlines.value))
   /** Automatic dimensions and tags (empty when switched off). */
   const autoAnnotations = computed(() =>
     computeAutoAnnotations({

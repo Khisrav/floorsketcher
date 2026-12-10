@@ -97,7 +97,7 @@ export const roomRectTool: ToolDef = {
       const doc = ctx.doc
       if (useWalls) {
         const s = doc.settings
-        const props = { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType }
+        const props = { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType, status: s.defaultWallStatus }
         doc.transact('Draw room walls', (tx) => {
           for (let i = 0; i < 4; i++) addWall(tx, doc.graph, { point: pts[i]! }, { point: pts[(i + 1) % 4]! }, props, doc.openings)
         })

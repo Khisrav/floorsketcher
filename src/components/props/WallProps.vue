@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { add, angle, deg, dist, fromAngle, rad } from '../../geometry/vec'
-import type { WallType } from '../../model/types'
+import type { WallStatus, WallType } from '../../model/types'
+import { WALL_STATUSES } from '../../model/defaults'
 
 const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
@@ -45,6 +46,12 @@ function setThickness(t: number) {
 function setType(t: WallType) {
   doc.transact('Set wall type', (tx) => tx.patch('walls', props.id, { type: t }))
 }
+function setStatus(st: WallStatus) {
+  doc.transact('Set wall status', (tx) => tx.patch('walls', props.id, { status: st === 'existing' ? undefined : st }))
+}
+function setHeight(h: number | undefined) {
+  doc.transact('Set wall height', (tx) => tx.patch('walls', props.id, { height: h }))
+}
 </script>
 
 <template>
@@ -58,6 +65,12 @@ function setType(t: WallType) {
         <option value="partition">Partition</option>
       </select>
     </div>
+    <div class="field" title="Walls to demolish are drawn dashed and do not bound rooms">
+      <span class="field-label">Status</span>
+      <select class="input" :value="wall.status ?? 'existing'" @change="setStatus(($event.target as HTMLSelectElement).value as WallStatus)">
+        <option v-for="st in WALL_STATUSES" :key="st.id" :value="st.id">{{ st.label }}</option>
+      </select>
+    </div>
     <div class="field">
       <span class="field-label">Length</span>
       <NumberField :model-value="length" :units="units" :min="1" @update:model-value="setLength" />
@@ -65,6 +78,11 @@ function setType(t: WallType) {
     <div class="field">
       <span class="field-label">Thickness</span>
       <NumberField :model-value="wall.thickness" :units="units" :min="10" @update:model-value="setThickness" />
+    </div>
+    <div class="field" title="Defaults to the ceiling height">
+      <span class="field-label">Height</span>
+      <NumberField :model-value="wall.height ?? doc.settings.ceilingHeight" :units="units" :min="100" @update:model-value="setHeight" />
+      <button v-if="wall.height !== undefined" class="btn px-1.5 text-[12px]" title="Use the ceiling height" @click="setHeight(undefined)">Reset</button>
     </div>
     <div class="field">
       <span class="field-label">Angle</span>

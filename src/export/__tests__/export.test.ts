@@ -88,6 +88,30 @@ describe('renderPlanSvg', () => {
   })
 })
 
+describe('walls, structure and room types in the SVG', () => {
+  const d = sampleDoc()
+  d.walls.w1 = { ...d.walls.w1, status: 'new' }
+  d.walls.w3 = { ...d.walls.w3, status: 'demolish' }
+  d.blocks.c1 = { id: 'c1', kind: 'column', x: 500, y: 2500, width: 400, depth: 400, rotation: 0, mirrored: false }
+  d.openings.n1 = { id: 'n1', kind: 'niche', wallId: 'w1', offset: 1500, width: 600, hinge: 'start', side: 1 }
+  it('hatched by default, new walls solid, demolished dashed', () => {
+    const svg = renderPlanSvg(d, { scale: 100, titleBlock: false, paper: 'fit' }).svg
+    expect(svg).toContain('wall-new')
+    expect(svg).toMatch(/class="wall wall-demolish"[^>]*stroke-dasharray/)
+    expect(svg).toMatch(/class="wall wall-exterior"[^>]*fill="#fff"/)
+    // columns are not drawn as furniture
+    expect((svg.match(/<g transform=/g) || []).length).toBe(1)
+  })
+  it('solid walls when hatching is off', () => {
+    const svg = renderPlanSvg({ ...d, settings: { ...d.settings, wallHatch: false } }, { scale: 100, titleBlock: false, paper: 'fit' }).svg
+    expect(svg).toMatch(/class="wall wall-exterior"[^>]*fill="#111111"/)
+  })
+  it('DXF puts wall states and hatching on their own layers', () => {
+    const dxf = generateDxf(d)
+    for (const l of ['WALLS_NEW', 'WALLS_DEMOLISH', 'HATCH']) expect(dxf).toContain(l)
+  })
+})
+
 describe('generateDxf', () => {
   const dxf = generateDxf(sampleDoc())
   it('is a DXF with sections and units', () => {

@@ -11,8 +11,9 @@ const rooms = computed(() => {
   const s = doc.settings
   const showH = s.autoDimensions && s.autoDimLayers.heights
   return allRooms(doc).map((r) => {
-    const label = roomLabel(r.name, r.area, showH ? { value: r.height, units: s.units } : undefined)
+    const label = roomLabel(r.name, r.area, showH ? { value: r.height, units: s.units } : undefined, { value: r.floorLevel, units: s.units })
     return {
+      type: r.type,
       key: r.ref.kind + ':' + r.ref.id,
       kind: r.ref.kind,
       id: r.ref.id,
@@ -35,7 +36,22 @@ const hoverKey = computed(() => {
 <template>
   <g class="rooms">
     <g v-for="r in rooms" :key="r.key">
-      <path :d="r.d" :fill="hoverKey === r.key ? 'var(--room-fill-hover)' : 'var(--room-fill)'" stroke="none" />
+      <path
+        v-if="r.type === 'zone'"
+        :d="r.d"
+        :fill="hoverKey === r.key ? 'var(--room-fill-hover)' : 'transparent'"
+        stroke="var(--room-text)"
+        stroke-width="1"
+        stroke-dasharray="8 4 2 4"
+        opacity="0.7"
+        vector-effect="non-scaling-stroke"
+      />
+      <path
+        v-else
+        :d="r.d"
+        :fill="hoverKey === r.key ? 'var(--room-fill-hover)' : r.type === 'balcony' || r.type === 'loggia' ? 'var(--room-fill-balcony)' : 'var(--room-fill)'"
+        stroke="none"
+      />
       <text
         :x="r.at.x"
         :y="r.at.y"

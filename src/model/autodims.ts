@@ -8,8 +8,8 @@ import { hitWallOutline } from '../geometry/walls'
 import { pointInPolygon, polygonBounds } from '../geometry/polygon'
 import { add, dist, dot, norm, perp, scale, sub } from '../geometry/vec'
 import { AUTO_DIM_OFFSET_FAR, AUTO_DIM_OFFSET_NEAR, DIM_TEXT_SIZE } from './dimensions'
-import { openingFrame, clampOffset } from './openings'
-import { openingHeight, openingSill } from './defaults'
+import { openingFrame, clampOffset, openingFaceCorners } from './openings'
+import { blockHeight, isStructural, nicheDepth, openingHeight, openingSill } from './defaults'
 import { formatLength } from './units'
 
 /** Distance of outer-face chains from the face (mm). */
@@ -62,6 +62,7 @@ export interface AutoSource {
  */
 export function autoLayerOf(id: string): LayerId | null {
   if (id.startsWith('auto-otag:') || id.startsWith('auto-reveal:')) return 'openings'
+  if (id.startsWith('auto-ssize:')) return 'walls'
   if (id.startsWith('auto-fsize:')) return 'furniture'
   if (id.startsWith('auto-thk:')) return 'walls'
   return null
@@ -163,11 +164,8 @@ function sortedInside(p: Vec2, dir: Vec2, L: number, pts: Vec2[]): Vec2[] {
 /** Distance from point x to the infinite line through p with unit direction dir. */
 const lineDist = (x: Vec2, p: Vec2, dir: Vec2) => Math.abs(dot(sub(x, p), perp(dir)))
 
-/** Jamb corner points of an opening on both faces of its wall. */
-function jambCorners(graph: WallGraph, o: Opening): Vec2[] {
-  const f = openingFrame(graph, o)
-  return f ? f.rect : []
-}
+/** Jamb corner points of an opening on the wall faces it breaks (both faces; a niche only its own). */
+const jambCorners = openingFaceCorners
 
 /** Side (+1 left of a->b, -1 right) of an opening's wall that faces a room, if exactly one does. */
 function roomSide(graph: WallGraph, rooms: DetectedRoom[], o: Opening): 1 | -1 | null {
@@ -353,9 +351,16 @@ function openingAnnotations(src: AutoSource, out: AutoAnnotations) {
     if (!f) continue
     const ht = f.thickness / 2
     const inside = roomSide(src.graph, src.detectedRooms, o)
-    // doors: tag on the side the leaf does not swing into; windows: on the room side
-    const tagSide = o.kind === 'door' ? (-o.side as 1 | -1) : (inside ?? o.side)
-    const text = o.kind === 'door' ? `H=${fmt(openingHeight(o))}` : `H=${fmt(openingHeight(o))}  sill ${fmt(openingSill(o))}`
+    // doors: tag on the side the leaf does not swing into; windows: on the room side; niches: their face
+    const tagSide = o.kind === 'door' ? (-o.side as 1 | -1) : o.kind === 'niche' ? o.side : (inside ?? o.side)
+    const H = `H=${fmt(openingHeight(o))}`
+    const sill = openingSill(o)
+    const text =
+      o.kind === 'door'
+        ? H
+        : o.kind === 'window'
+          ? `${H}  sill ${fmt(sill)}`
+          : `niche ${fmt(nicheDepth(o, f.thickness))}  ${H}${sill > 0 ? `  sill ${fmt(sill)}` : ''}`
     out.tags.push({
       id: `auto-otag:${id}`,
       // beyond the room-face dimension row (line + label) when that row is shown
@@ -430,10 +435,13 @@ function furnitureTags(src: AutoSource, out: AutoTag[]) {
   const units = src.settings.units
   for (const id in src.blocks) {
     const b = src.blocks[id]
-    const text = `${formatLength(b.width, units)}×${formatLength(b.depth, units)}`
+    const structural = isStructural(b)
+    let text = `${formatLength(b.width, units)}×${formatLength(b.depth, units)}`
+    // a drywall box (or a column stopping short of the ceiling) also gets its height
+    if (structural && (b.kind === 'box' || b.height !== undefined)) text += ` H=${formatLength(blockHeight(b, src.settings.ceilingHeight), units)}`
     const size = Math.max(40, Math.min(TAG_SIZE, (b.width * 0.85) / (text.length * 0.58), b.depth * 0.4))
     const r = (b.rotation * Math.PI) / 180
-    out.push({ id: `auto-fsize:${id}`, center: { x: b.x, y: b.y }, angle: readableAngle({ x: Math.cos(r), y: Math.sin(r) }), text, size })
+    out.push({ id: `${structural ? 'auto-ssize' : 'auto-fsize'}:${id}`, center: { x: b.x, y: b.y }, angle: readableAngle({ x: Math.cos(r), y: Math.sin(r) }), text, size })
   }
 }
 

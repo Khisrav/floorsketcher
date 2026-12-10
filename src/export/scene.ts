@@ -1,18 +1,19 @@
 // Framework-free derivation of the drawable "scene" (world mm, y-down) from a document snapshot.
 // Shared by the SVG and DXF exporters so both draw exactly what the canvas draws.
-import type { Block, FloorDocument, Id, LayerId, Vec2, WallType } from '../model/types'
+import type { Block, FloorDocument, Id, LayerId, RoomType, Vec2 } from '../model/types'
 import { computeWallOutlines } from '../geometry/walls'
-import { detectRooms } from '../geometry/rooms'
+import { detectPlanRooms } from '../geometry/rooms'
 import { polygonBounds, signedArea } from '../geometry/polygon'
 import { allRooms, labelSizes, roomLabel } from '../model/rooms'
 import { openingSymbol, type OpeningSymbol } from '../model/openings'
 import { blockCorners, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
 import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../model/dimensions'
 import { computeAutoAnnotations, visibleAutoAnnotations, tagBaseline } from '../model/autodims'
-import { createEmptyDoc } from '../model/defaults'
+import { createEmptyDoc, isStructural, wallGroup, type WallGroup } from '../model/defaults'
 import { formatLength } from '../model/units'
 
 export interface SceneRoom {
+  type: RoomType
   name: string
   areaText: string
   /** Ceiling height tag ("H=2700"), or '' when not shown. */
@@ -47,8 +48,16 @@ export interface SceneBlock {
   transform: string
   paths: SymbolPath[]
 }
+/** Column or drywall box footprint (drawn with the walls). */
+export interface SceneStructure {
+  kind: 'column' | 'box'
+  polygon: Vec2[]
+}
 export interface Scene {
-  walls: { type: WallType; polygon: Vec2[] }[]
+  walls: { group: WallGroup; polygon: Vec2[] }[]
+  structure: SceneStructure[]
+  /** Draw walls hatched (else solid). */
+  hatch: boolean
   rooms: SceneRoom[]
   openings: OpeningSymbol[]
   blocks: SceneBlock[]
@@ -64,7 +73,7 @@ export interface Scene {
 export function buildScene(doc: FloorDocument): Scene {
   const graph = { nodes: doc.nodes, walls: doc.walls }
   const outlines = computeWallOutlines(graph)
-  const detected = detectRooms(graph, outlines)
+  const detected = detectPlanRooms(graph, outlines)
   const visible = Object.fromEntries(
     (['walls', 'openings', 'furniture', 'annotations'] as LayerId[]).map((l) => [l, doc.layers?.[l]?.visible !== false]),
   ) as Record<LayerId, boolean>
@@ -78,14 +87,20 @@ export function buildScene(doc: FloorDocument): Scene {
       const w = doc.walls[id as Id]
       if (!w || o.polygon.length < 3) continue
       const polygon = signedArea(o.polygon) < 0 ? [...o.polygon].reverse() : o.polygon
-      walls.push({ type: w.type, polygon })
+      walls.push({ group: wallGroup(w), polygon })
     }
   }
+  const structure: SceneStructure[] = visible.walls
+    ? Object.values(doc.blocks)
+        .filter(isStructural)
+        .map((b) => ({ kind: b.kind as SceneStructure['kind'], polygon: blockCorners(b) }))
+    : []
 
   const rooms: SceneRoom[] = visible.walls
     ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms, settings }).map((r) => {
-        const l = roomLabel(r.name, r.area, showH ? { value: r.height, units } : undefined)
+        const l = roomLabel(r.name, r.area, showH ? { value: r.height, units } : undefined, { value: r.floorLevel, units })
         return {
+          type: r.type,
           name: l.name,
           areaText: l.area,
           heightText: l.height,
@@ -105,7 +120,7 @@ export function buildScene(doc: FloorDocument): Scene {
   }
 
   const blocks: SceneBlock[] = visible.furniture
-    ? Object.values(doc.blocks).map((b) => ({ block: b, transform: blockTransform(b), paths: blockSymbol(b.kind, b.width, b.depth) }))
+    ? Object.values(doc.blocks).filter((b) => !isStructural(b)).map((b) => ({ block: b, transform: blockTransform(b), paths: blockSymbol(b.kind, b.width, b.depth) }))
     : []
 
   const dimensions: SceneDimension[] = []
@@ -135,6 +150,7 @@ export function buildScene(doc: FloorDocument): Scene {
   // ---- bounds ----
   const pts: Vec2[] = []
   for (const w of walls) pts.push(...w.polygon)
+  for (const st of structure) pts.push(...st.polygon)
   for (const r of rooms) pts.push(...r.polygon)
   for (const b of blocks) pts.push(...blockCorners(b.block))
   for (const d of dimensions) {
@@ -157,6 +173,8 @@ export function buildScene(doc: FloorDocument): Scene {
     for (const [x, y] of [[0, -t.size], [w, -t.size], [w, h], [0, h]] as const)
       pts.push({ x: t.at.x + x * c - y * s, y: t.at.y + x * s + y * c })
   }
+  // window sill boards and sliding leaves reach past the wall faces
+  for (const o of openings) for (const l of o.lines) pts.push(l.a, l.b)
   const bounds = pts.length ? polygonBounds(pts) : { minX: 0, minY: 0, maxX: 1000, maxY: 1000 }
-  return { walls, rooms, openings, blocks, dimensions, tags, texts, visible, bounds, units }
+  return { walls, structure, hatch: settings.wallHatch, rooms, openings, blocks, dimensions, tags, texts, visible, bounds, units }
 }

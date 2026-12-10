@@ -4,8 +4,11 @@ import { useSelectionStore } from '../stores/selection'
 import { useDocumentStore } from '../stores/document'
 import { useToolStore } from '../stores/tool'
 import { deleteSelection } from '../model/edit'
-import { WALL_THICKNESS } from '../model/defaults'
-import type { SelectableKind, WallType } from '../model/types'
+import { WALL_STATUSES, WALL_THICKNESS } from '../model/defaults'
+import type { SelectableKind, WallStatus, WallType } from '../model/types'
+import { polygonArea } from '../geometry/polygon'
+import { planTotals } from '../model/quantities'
+import { formatArea } from '../model/units'
 import NumberField from './NumberField.vue'
 import LayersPanel from './LayersPanel.vue'
 import WallProps from './props/WallProps.vue'
@@ -51,6 +54,19 @@ function setDefaultType(t: WallType) {
 function setDefaultThickness(v: number) {
   doc.transact('Default wall thickness', (tx) => tx.setMeta('settings', { ...doc.settings, defaultWallThickness: v }))
 }
+function setDefaultStatus(st: WallStatus) {
+  doc.transact('Default wall status', (tx) => tx.setMeta('settings', { ...doc.settings, defaultWallStatus: st }))
+}
+function toggleHatch() {
+  doc.transact('Toggle wall hatching', (tx) => tx.setMeta('settings', { ...doc.settings, wallHatch: !doc.settings.wallHatch }))
+}
+// (not allRooms: that also places every label, which is wasted work here)
+const totals = computed(() =>
+  planTotals([
+    ...doc.detectedRooms.map((r) => ({ area: r.area, type: doc.roomMeta[r.key]?.type ?? 'room' })),
+    ...Object.values(doc.rooms).map((r) => ({ area: polygonArea(r.points), type: r.type ?? 'room' })),
+  ]),
+)
 function setCeiling(v: number) {
   doc.transact('Ceiling height', (tx) => tx.setMeta('settings', { ...doc.settings, ceilingHeight: v }))
 }
@@ -103,6 +119,16 @@ function toggleAutoDims() {
             <option value="partition">Partition</option>
           </select>
         </div>
+        <div class="field" title="New: partitions you are adding. To demolish: walls that will be removed (dashed, not bounding rooms).">
+          <span class="field-label">Status</span>
+          <select
+            class="input"
+            :value="doc.settings.defaultWallStatus"
+            @change="setDefaultStatus(($event.target as HTMLSelectElement).value as WallStatus)"
+          >
+            <option v-for="st in WALL_STATUSES" :key="st.id" :value="st.id">{{ st.label }}</option>
+          </select>
+        </div>
         <div class="field">
           <span class="field-label">Thickness</span>
           <NumberField
@@ -126,6 +152,16 @@ function toggleAutoDims() {
         <span class="field-label">Rooms</span
         ><span class="tabular-nums">{{ doc.detectedRooms.length + Object.keys(doc.rooms).length }}</span>
       </div>
+      <div class="field" title="Rooms only; balconies and loggias are listed separately">
+        <span class="field-label">Area</span><span class="tabular-nums">{{ formatArea(totals.rooms) }}</span>
+      </div>
+      <div v-if="totals.outdoor" class="field" title="Total with balconies at 0.3 and loggias at 0.5 of their area">
+        <span class="field-label">With balc.</span><span class="tabular-nums">{{ formatArea(totals.counted) }}</span>
+      </div>
+      <label class="field cursor-pointer">
+        <span class="field-label">Hatched walls</span>
+        <input type="checkbox" :checked="doc.settings.wallHatch" class="accent-sky-600" @change="toggleHatch" />
+      </label>
       <label class="field cursor-pointer">
         <span class="field-label">Auto dims</span>
         <input type="checkbox" :checked="doc.settings.autoDimensions" class="accent-sky-600" @change="toggleAutoDims" />

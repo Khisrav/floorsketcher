@@ -12,6 +12,7 @@ export type ToolId =
   | 'room-poly'
   | 'door'
   | 'window'
+  | 'niche'
   | 'dimension'
   | 'text'
   | 'measure'

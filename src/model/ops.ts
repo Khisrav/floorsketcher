@@ -74,7 +74,7 @@ export function addWall(
   g: WallGraph,
   start: PointRef,
   end: PointRef,
-  props: { thickness: number; type: WallType },
+  props: { thickness: number; type: WallType; status?: Wall['status'] },
   openings: Record<Id, Opening>,
 ): Id | null {
   if (dist(start.point, end.point) < 1) return null
@@ -115,7 +115,9 @@ export function addWall(
     }
     if (dup) continue
     const id = newId('w')
-    tx.set('walls', id, { id, a: n1, b: n2, thickness: props.thickness, type: props.type })
+    const w: Wall = { id, a: n1, b: n2, thickness: props.thickness, type: props.type }
+    if (props.status && props.status !== 'existing') w.status = props.status
+    tx.set('walls', id, w)
   }
   return b
 }
@@ -138,7 +140,7 @@ export function healNode(tx: Tx, g: WallGraph, nodeId: Id, openings: Record<Id, 
   const ws = wallsAtNode(g, nodeId)
   if (ws.length !== 2) return
   const [w1, w2] = ws
-  if (w1.thickness !== w2.thickness || w1.type !== w2.type) return
+  if (w1.thickness !== w2.thickness || w1.type !== w2.type || w1.status !== w2.status || w1.height !== w2.height) return
   const o1 = w1.a === nodeId ? w1.b : w1.a
   const o2 = w2.a === nodeId ? w2.b : w2.a
   const p = g.nodes[nodeId]
