@@ -18,7 +18,7 @@ export function parseProject(json: unknown): FloorDocument {
   if (!raw || typeof raw !== 'object' || raw.version !== 1 || typeof raw.nodes !== 'object' || typeof raw.walls !== 'object')
     throw new Error('Not a FloorSketch project file')
   const base = createEmptyDoc()
-  return { ...base, ...raw, settings: { ...base.settings, ...raw.settings }, layers: { ...base.layers, ...raw.layers } } as FloorDocument
+  return { ...base, ...raw, settings: { ...base.settings, ...raw.settings, autoDimLayers: { ...base.settings.autoDimLayers, ...raw.settings?.autoDimLayers } }, layers: { ...base.layers, ...raw.layers } } as FloorDocument
 }
 
 export function serializeProject(d: FloorDocument): string {

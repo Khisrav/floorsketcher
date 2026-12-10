@@ -6,13 +6,14 @@ import { pointInPolygon } from '../geometry/polygon'
 import { hitWallOutline } from '../geometry/walls'
 import { openingFrame } from '../model/openings'
 import { dimensionGeometry } from '../model/dimensions'
+import { visibleAutoAnnotations } from '../model/autodims'
 import { refShapes, type Shape } from '../model/edit'
 
 /**
  * Generic hit testing. Order = visual stacking from top: annotations, furniture, openings,
- * walls (nodes when requested), then rooms. Hidden or locked layers are skipped.
+ * walls (nodes when requested), automatic dimensions, then rooms. Hidden or locked layers are skipped.
  */
-export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: SelectableKind[]): SelRef | null {
+export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: SelectableKind[], autoDims = true): SelRef | null {
   const want = (k: SelectableKind) => (!kinds || kinds.includes(k)) && layerOk(doc, LAYER_OF[k])
 
   if (want('texts')) {
@@ -72,6 +73,14 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
       }
     }
     if (best) return { kind: 'walls', id: best }
+  }
+  // automatic dimensions rank below real entities: they run close to walls and must not steal clicks
+  if (autoDims && want('autoDim')) {
+    const auto = visibleAutoAnnotations(doc.autoAnnotations, (l) => doc.layers[l].visible)
+    for (const d of auto.dims) {
+      const g = dimensionGeometry(d)
+      for (const s of g.segments) if (s.kind === 'dim' && dist(closestOnSegment(p, s.a, s.b).point, p) <= tol) return { kind: 'autoDim', id: d.id }
+    }
   }
   if (want('rooms')) {
     for (const r of Object.values(doc.rooms).reverse()) if (pointInPolygon(p, r.points)) return { kind: 'rooms', id: r.id }

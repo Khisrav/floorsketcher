@@ -5,8 +5,10 @@ import { useViewStore } from '../stores/view'
 import { useSelectionStore } from '../stores/selection'
 import { useToolStore } from '../stores/tool'
 import { snapPoint, constrainAngle, type SnapResult } from '../geometry/snap'
-import { parseLength } from '../model/units'
+import { formatLength, parseLength } from '../model/units'
+import { deg, dist } from '../geometry/vec'
 import { hitTest } from './hittest'
+import { autoDimsReadable } from '../model/autodims'
 import { TOOLS, toolById } from './registry'
 import type { SnapRequest, ToolContext, ToolId, ToolInstance, ToolPointer } from './types'
 
@@ -35,7 +37,7 @@ function createEngine() {
     sel,
     tools,
     snap,
-    hitTest: (p, opts) => hitTest(doc, p, view.px(HIT_PX), opts?.kinds),
+    hitTest: (p, opts) => hitTest(doc, p, view.px(HIT_PX), opts?.kinds, autoDimsReadable(view.zoom)),
     setTool,
   }
 
@@ -114,6 +116,7 @@ function createEngine() {
   let switching = false
   function setTool(id: ToolId) {
     if (id === tools.active || switching) return
+    endQuickMeasure()
     switching = true
     const prev = instances.get(tools.active)
     try {
@@ -130,6 +133,45 @@ function createEngine() {
     instance(id).activate?.()
   }
 
+  // ---- quick measure: hold Ctrl (Cmd) and drag, or Ctrl+click two points, with any tool ----
+  // Creates nothing. The result stays on screen until Ctrl is released (or Esc).
+  let qm: { a: Vec2; b: Vec2 | null; downScreen: Vec2; frozen: boolean; hint: string } | null = null
+  let lastMove: { e: PointerEvent; screen: Vec2 } | null = null
+
+  function drawQuickMeasure(cursor: Vec2) {
+    if (!qm) return
+    const a = qm.a
+    const b = qm.b ?? cursor
+    const units = doc.settings.units
+    const L = dist(a, b)
+    let ang = -deg(Math.atan2(b.y - a.y, b.x - a.x))
+    if (ang < 0) ang += 360
+    tools.setOverlay({
+      lines: [{ a, b, kind: 'measure' }],
+      points: [a, b],
+      labels:
+        L < 0.5
+          ? []
+          : [
+              {
+                at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+                text: `${formatLength(L, units)} ${units}  Δx ${formatLength(b.x - a.x, units)}  Δy ${formatLength(-(b.y - a.y), units)}  ${ang.toFixed(1).replace(/\.0$/, '')}°`,
+                dy: -18,
+                kind: 'accent',
+              },
+            ],
+    })
+  }
+
+  function endQuickMeasure() {
+    if (!qm) return
+    tools.hint = qm.hint
+    qm = null
+    tools.clearOverlay()
+    // let the active tool redraw its own preview
+    if (lastMove) current().onPointerMove?.(pointer(lastMove.e, lastMove.screen))
+  }
+
   // ---- pointer routing (called by the canvas) ----
   function pointer(e: PointerEvent, screen: Vec2): ToolPointer {
     return {
@@ -144,14 +186,47 @@ function createEngine() {
     }
   }
   function down(e: PointerEvent, screen: Vec2) {
+    const modKey = e.ctrlKey || e.metaKey
+    if (e.button === 0 && (qm || (modKey && tools.active !== 'measure'))) {
+      const world = view.toWorld(screen)
+      if (!qm || qm.frozen || !modKey) {
+        const hint = qm ? qm.hint : tools.hint
+        qm = { a: snap(world).point, b: null, downScreen: screen, frozen: false, hint }
+        tools.hint = 'Quick measure · drag or click the second point · release Ctrl to finish'
+      } else {
+        qm.b = snap(world, { from: qm.a }).point
+        qm.frozen = true
+      }
+      drawQuickMeasure(world)
+      return
+    }
     current().onPointerDown?.(pointer(e, screen))
   }
   function move(e: PointerEvent, screen: Vec2) {
     view.cursor = view.toWorld(screen)
+    lastMove = { e, screen }
+    if (qm) {
+      if (!qm.frozen) drawQuickMeasure(snap(view.toWorld(screen), { from: qm.a }).point)
+      return
+    }
     current().onPointerMove?.(pointer(e, screen))
   }
   function up(e: PointerEvent, screen: Vec2) {
+    if (qm) {
+      // a drag (release away from the press) finishes the measurement
+      if (!qm.frozen && Math.hypot(screen.x - qm.downScreen.x, screen.y - qm.downScreen.y) > 4) {
+        qm.b = snap(view.toWorld(screen), { from: qm.a }).point
+        qm.frozen = true
+        drawQuickMeasure(qm.b)
+      }
+      if (!(e.ctrlKey || e.metaKey) && qm.frozen) endQuickMeasure()
+      return
+    }
     current().onPointerUp?.(pointer(e, screen))
+  }
+  /** Ctrl/Cmd released (or window blur): end a quick measure. */
+  function modReleased() {
+    endQuickMeasure()
   }
 
   // ---- keyboard: dynamic input + tool keys ----
@@ -159,6 +234,10 @@ function createEngine() {
 
   /** Returns true if the event was consumed by the tool layer. */
   function key(e: KeyboardEvent): boolean {
+    if (qm && e.key === 'Escape') {
+      endQuickMeasure()
+      return true
+    }
     const t = current()
     if (t.onKeyDown?.(e)) return true
     const accepting = t.acceptsNumeric?.() ?? false
@@ -211,5 +290,5 @@ function createEngine() {
     },
   )
 
-  return { ctx, tools: TOOLS, setTool, down, move, up, key, current }
+  return { ctx, tools: TOOLS, setTool, down, move, up, key, current, modReleased }
 }

@@ -3,7 +3,7 @@
 // maker.js writes lines/arcs as LINE/ARC and connected chains as (old-style) POLYLINE entities (it has no
 // LWPOLYLINE writer), and captions as TEXT. TEXT height is per layer (not per entity), so annotation
 // notes of different sizes all use one height (the median-ish default of 250 mm), and the multi-line
-// room label is written as two TEXT entities (name, area).
+// room label is written as two or three TEXT entities (name, area, ceiling height).
 import makerjs from 'makerjs'
 import type { FloorDocument, Vec2 } from '../model/types'
 import { buildScene } from './scene'
@@ -48,8 +48,8 @@ function caption(text: string, center: Pt, angleDeg: number, layer: string): mak
   return { caption: { text, anchor } }
 }
 
-/** DXF TEXT is plain ASCII-friendly; replace the superscript two. */
-const ascii = (s: string) => s.replace(/²/g, '2').replace(/[^\x20-\x7e]/g, '?')
+/** DXF TEXT is plain ASCII-friendly; replace the superscript two and the multiplication sign. */
+const ascii = (s: string) => s.replace(/²/g, '2').replace(/×/g, 'x').replace(/[^\x20-\x7e]/g, '?')
 
 export function generateDxf(doc: FloorDocument): string {
   const scene = buildScene(doc)
@@ -111,6 +111,7 @@ export function generateDxf(doc: FloorDocument): string {
       name: caption(ascii(r.name), [at[0], at[1] + 120], 0, 'ROOMS'),
       area: caption(ascii(r.areaText), [at[0], at[1] - 160], 0, 'ROOMS'),
     }
+    if (r.heightText) m.models.height = caption(ascii(r.heightText), [at[0], at[1] - 380], 0, 'ROOMS')
     add('ROOMS', 'r' + i, m)
   })
 
@@ -121,6 +122,8 @@ export function generateDxf(doc: FloorDocument): string {
     d.labels.forEach((l, j) => (m.models!['l' + j] = caption(ascii(l.text), P(l.at), -l.angle, 'DIMENSIONS')))
     add('DIMENSIONS', 'd' + i, m)
   })
+
+  scene.tags.forEach((t, i) => add('DIMENSIONS', 'g' + i, caption(ascii(t.text), P(t.center), -t.angle, 'DIMENSIONS')))
 
   scene.texts.forEach((t, i) => {
     const m: makerjs.IModel = { models: {} }

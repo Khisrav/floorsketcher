@@ -22,6 +22,11 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
 - `openings.ts` — `openingFrame()` (geometry of an opening on its wall), `offsetAlongWall`, `sideOfWall`.
 - `dimensions.ts` — `dimensionGeometry()` (lines, ticks, labels of a possibly chained dimension).
 - `units.ts` — `formatLength`, `formatArea`, `parseLength` (accepts "2.4m", "2400+150").
+- `autodims.ts` — automatic dimensions and tags, derived on every change and never stored (`doc.autoAnnotations`):
+  overall + axis chains on all four sides, outer-face and room-face chains split at openings, window reveals,
+  opening height / wall thickness / furniture size tags, and furniture-to-wall clearance for the selection.
+  Ids start with `auto-` and are stable, so single dims can be hidden (`DocSettings.hiddenAutoDims`); categories
+  are toggled by `DocSettings.autoDimLayers`. Auto dims are selectable as kind `autoDim` (Delete = hide).
 - `defaults.ts` — `createEmptyDoc`, wall thickness presets, furniture block default sizes, layer list.
 
 ## Geometry (`src/geometry`) — pure, unit-tested
@@ -50,7 +55,8 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
 
 Each tool is its own module exporting a `ToolDef` (`types.ts`) whose `create(ctx)` returns pointer
 down/move/up handlers plus optional `onKeyDown`, `acceptsNumeric`/`onNumericInput` (typed lengths, routed by
-`engine.ts`), `onConfirm` (Enter), `onCancel` (Esc). Tools draw previews by setting `ctx.tools.setOverlay({...})`
+`engine.ts`), `onConfirm` (Enter), `onCancel` (Esc). Holding Ctrl/Cmd while pressing on the canvas starts a temporary *quick measure* in
+`engine.ts` with any tool (nothing is created; it ends when Ctrl is released). Tools draw previews by setting `ctx.tools.setOverlay({...})`
 (world coords, rendered in screen space by `OverlayLayer.vue`). Use `ctx.snap(p, {from})` for snapping and
 `ctx.hitTest(p)` for picking. Register tools in `registry.ts`.
 

@@ -14,6 +14,7 @@ import OpeningProps from './props/OpeningProps.vue'
 import DimensionProps from './props/DimensionProps.vue'
 import TextProps from './props/TextProps.vue'
 import BlockProps from './props/BlockProps.vue'
+import AutoDimProps from './props/AutoDimProps.vue'
 
 const sel = useSelectionStore()
 const doc = useDocumentStore()
@@ -26,6 +27,7 @@ const EDITORS: Partial<Record<SelectableKind, Component>> = {
   autoRoom: RoomProps,
   openings: OpeningProps,
   dimensions: DimensionProps,
+  autoDim: AutoDimProps,
   texts: TextProps,
   blocks: BlockProps,
 }
@@ -37,7 +39,7 @@ const counts = computed(() => {
   return [...m.entries()]
 })
 const KIND_LABEL: Record<string, string> = {
-  walls: 'walls', rooms: 'rooms', autoRoom: 'rooms', openings: 'openings', dimensions: 'dimensions',
+  walls: 'walls', rooms: 'rooms', autoRoom: 'rooms', openings: 'openings', dimensions: 'dimensions', autoDim: 'auto dimensions',
   texts: 'texts', blocks: 'furniture', nodes: 'points',
 }
 
@@ -48,6 +50,9 @@ function setDefaultType(t: WallType) {
 }
 function setDefaultThickness(v: number) {
   doc.transact('Default wall thickness', (tx) => tx.setMeta('settings', { ...doc.settings, defaultWallThickness: v }))
+}
+function setCeiling(v: number) {
+  doc.transact('Ceiling height', (tx) => tx.setMeta('settings', { ...doc.settings, ceilingHeight: v }))
 }
 function toggleAutoDims() {
   doc.transact('Toggle auto dimensions', (tx) =>
@@ -65,7 +70,7 @@ function toggleAutoDims() {
       <component :is="EDITORS[single.kind]" :id="single.id" :key="single.kind + single.id" />
       <div class="px-3 pt-3">
         <button class="btn w-full justify-center text-red-600 dark:text-red-400" @click="deleteSelection(doc, sel.items)">
-          Delete
+          {{ single.kind === 'autoDim' ? 'Hide' : 'Delete' }}
         </button>
       </div>
     </template>
@@ -122,9 +127,13 @@ function toggleAutoDims() {
         ><span class="tabular-nums">{{ doc.detectedRooms.length + Object.keys(doc.rooms).length }}</span>
       </div>
       <label class="field cursor-pointer">
-        <span class="field-label">Overall dims</span>
+        <span class="field-label">Auto dims</span>
         <input type="checkbox" :checked="doc.settings.autoDimensions" class="accent-sky-600" @change="toggleAutoDims" />
       </label>
+      <div class="field">
+        <span class="field-label">Ceiling</span>
+        <NumberField :model-value="doc.settings.ceilingHeight" :units="doc.settings.units" :min="1000" @update:model-value="setCeiling" />
+      </div>
     </template>
     <div class="mt-auto border-t border-slate-100 pt-1 dark:border-slate-800">
       <LayersPanel />

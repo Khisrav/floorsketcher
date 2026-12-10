@@ -8,16 +8,28 @@ import { allRooms, labelSizes, roomLabel } from '../model/rooms'
 import { openingSymbol, type OpeningSymbol } from '../model/openings'
 import { blockCorners, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
 import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../model/dimensions'
-import { computeAutoDimensions } from '../model/autodims'
+import { computeAutoAnnotations, visibleAutoAnnotations, tagBaseline } from '../model/autodims'
+import { createEmptyDoc } from '../model/defaults'
 import { formatLength } from '../model/units'
 
 export interface SceneRoom {
   name: string
   areaText: string
+  /** Ceiling height tag ("H=2700"), or '' when not shown. */
+  heightText: string
   polygon: Vec2[]
   at: Vec2
   /** World label sizes at 1:100 (before the per-scale text factor). */
   size: { name: number; area: number }
+}
+/** Automatic tag (opening height, wall thickness, furniture size): centred text. */
+export interface SceneTag {
+  /** Baseline anchor for text-anchor middle. */
+  at: Vec2
+  center: Vec2
+  angle: number
+  size: number
+  text: string
 }
 export interface SceneDimension {
   segs: { a: Vec2; b: Vec2 }[]
@@ -41,6 +53,7 @@ export interface Scene {
   openings: OpeningSymbol[]
   blocks: SceneBlock[]
   dimensions: SceneDimension[]
+  tags: SceneTag[]
   texts: SceneText[]
   /** Visibility of the document layers. */
   visible: Record<LayerId, boolean>
@@ -55,7 +68,9 @@ export function buildScene(doc: FloorDocument): Scene {
   const visible = Object.fromEntries(
     (['walls', 'openings', 'furniture', 'annotations'] as LayerId[]).map((l) => [l, doc.layers?.[l]?.visible !== false]),
   ) as Record<LayerId, boolean>
-  const units = doc.settings.units
+  const settings = { ...createEmptyDoc().settings, ...doc.settings }
+  const units = settings.units
+  const showH = settings.autoDimensions && settings.autoDimLayers.heights
 
   const walls: Scene['walls'] = []
   if (visible.walls) {
@@ -68,9 +83,16 @@ export function buildScene(doc: FloorDocument): Scene {
   }
 
   const rooms: SceneRoom[] = visible.walls
-    ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms }).map((r) => {
-        const l = roomLabel(r.name, r.area)
-        return { name: l.name, areaText: l.area, polygon: r.polygon, at: r.labelAt, size: labelSizes(l.name, l.area, r.polygon) }
+    ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms, settings }).map((r) => {
+        const l = roomLabel(r.name, r.area, showH ? { value: r.height, units } : undefined)
+        return {
+          name: l.name,
+          areaText: l.area,
+          heightText: l.height,
+          polygon: r.polygon,
+          at: r.labelAt,
+          size: labelSizes(l.name, l.area, r.polygon, l.height),
+        }
       })
     : []
 
@@ -87,10 +109,16 @@ export function buildScene(doc: FloorDocument): Scene {
     : []
 
   const dimensions: SceneDimension[] = []
+  const tags: SceneTag[] = []
   const texts: SceneText[] = []
   if (visible.annotations) {
     const dims = Object.values(doc.dimensions).filter((d) => d.points.length >= 2)
-    if (doc.settings.autoDimensions) dims.push(...computeAutoDimensions(graph, outlines))
+    const auto = visibleAutoAnnotations(
+      computeAutoAnnotations({ graph, outlines, detectedRooms: detected, openings: doc.openings, blocks: doc.blocks, settings }),
+      (l) => visible[l],
+    )
+    dims.push(...auto.dims)
+    for (const t of auto.tags) tags.push({ at: tagBaseline(t), center: t.center, angle: t.angle, size: t.size, text: t.text })
     for (const d of dims) {
       const g = dimensionGeometry(d)
       dimensions.push({
@@ -116,6 +144,10 @@ export function buildScene(doc: FloorDocument): Scene {
       pts.push({ x: l.at.x - hw, y: l.at.y - l.size }, { x: l.at.x + hw, y: l.at.y })
     }
   }
+  for (const t of tags) {
+    const hw = t.text.length * t.size * 0.3
+    pts.push({ x: t.center.x - hw, y: t.center.y - t.size }, { x: t.center.x + hw, y: t.center.y + t.size })
+  }
   for (const t of texts) {
     const w = Math.max(...t.lines.map((s) => s.length)) * t.size * 0.6
     const h = t.lines.length * t.size * 1.2
@@ -126,5 +158,5 @@ export function buildScene(doc: FloorDocument): Scene {
       pts.push({ x: t.at.x + x * c - y * s, y: t.at.y + x * s + y * c })
   }
   const bounds = pts.length ? polygonBounds(pts) : { minX: 0, minY: 0, maxX: 1000, maxY: 1000 }
-  return { walls, rooms, openings, blocks, dimensions, texts, visible, bounds, units }
+  return { walls, rooms, openings, blocks, dimensions, tags, texts, visible, bounds, units }
 }

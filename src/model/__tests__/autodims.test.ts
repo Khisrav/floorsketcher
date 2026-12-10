@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { computeAutoAnnotations, furnitureClearanceDims, readableAngle, visibleAutoAnnotations } from '../autodims'
+import { dimensionGeometry } from '../dimensions'
+import { createEmptyDoc } from '../defaults'
+import { computeWallOutlines } from '../../geometry/walls'
+import { detectRooms } from '../../geometry/rooms'
+import type { Block, DocSettings, Opening, Wall, WallNode } from '../types'
+
+/**
+ * 6000 x 4000 (centre lines) box of 200 mm exterior walls, split at x = 3000 by a 100 mm partition.
+ * A 1200 window sits in the middle of the bottom-left wall, a 900 door in the partition.
+ */
+function plan(settings: Partial<DocSettings> = {}) {
+  const N = (id: string, x: number, y: number): WallNode => ({ id, x, y })
+  const nodes: Record<string, WallNode> = {
+    a: N('a', 0, 0), m: N('m', 3000, 0), b: N('b', 6000, 0),
+    c: N('c', 6000, 4000), n: N('n', 3000, 4000), d: N('d', 0, 4000),
+  }
+  const W = (id: string, a: string, b: string, thickness = 200, type: Wall['type'] = 'exterior'): Wall => ({ id, a, b, thickness, type })
+  const walls: Record<string, Wall> = {
+    w1: W('w1', 'a', 'm'), w2: W('w2', 'm', 'b'), w3: W('w3', 'b', 'c'), w4: W('w4', 'c', 'n'),
+    w5: W('w5', 'n', 'd'), w6: W('w6', 'd', 'a'), p: W('p', 'm', 'n', 100, 'partition'),
+  }
+  const openings: Record<string, Opening> = {
+    // w5 runs n(3000,4000) -> d(0,4000): offset 1500 = x 1500
+    win: { id: 'win', kind: 'window', wallId: 'w5', offset: 1500, width: 1200, hinge: 'start', side: 1, sill: 900, reveal: 80 },
+    door: { id: 'door', kind: 'door', wallId: 'p', offset: 2000, width: 900, hinge: 'start', side: 1 },
+  }
+  const blocks: Record<string, Block> = {
+    bed: { id: 'bed', kind: 'bed', x: 1500, y: 1500, width: 1600, depth: 2000, rotation: 0, mirrored: false },
+  }
+  const graph = { nodes, walls }
+  const outlines = computeWallOutlines(graph)
+  const detectedRooms = detectRooms(graph, outlines)
+  const s = { ...createEmptyDoc().settings, ...settings }
+  return { graph, outlines, detectedRooms, openings, blocks, settings: s }
+}
+
+const spans = (d: { points: { x: number; y: number }[]; kind: 'aligned' | 'horizontal' | 'vertical'; offset: number; id: string }) =>
+  dimensionGeometry(d).labels.map((l) => Math.round(l.value))
+
+describe('automatic annotations', () => {
+  it('is empty when switched off', () => {
+    const r = computeAutoAnnotations(plan({ autoDimensions: false }))
+    expect(r.dims).toEqual([])
+    expect(r.tags).toEqual([])
+  })
+
+  it('overall dims on all four sides', () => {
+    const ids = computeAutoAnnotations(plan()).dims.map((d) => d.id)
+    for (const id of ['auto-h', 'auto-ht', 'auto-v', 'auto-vl', 'auto-h-chain', 'auto-ht-chain']) expect(ids).toContain(id)
+  })
+
+  it('outer faces: one chain per side, split at the window', () => {
+    const ext = computeAutoAnnotations(plan()).dims.filter((d) => d.id.startsWith('auto-ext:'))
+    // sides without openings would only repeat the overall size, so only the bottom side keeps a chain
+    expect(ext).toHaveLength(1)
+    const all = computeAutoAnnotations(plan({ autoDimLayers: { ...plan().settings.autoDimLayers, overall: false } }))
+    // without overall dims every side gets one (the top/bottom walls split at the partition join up)
+    expect(all.dims.filter((d) => d.id.startsWith('auto-ext:'))).toHaveLength(4)
+    const bottom = ext.find((d) => d.points.every((p) => Math.abs(p.y - 4100) < 1))!
+    expect(bottom).toBeTruthy()
+    // outer face x -100..6100, window x 900..2100: 1000 | 1200 | 4000
+    expect(spans(bottom).sort((a, b) => a - b)).toEqual([1000, 1200, 4000])
+    // dimension line sits outside the building
+    const g = dimensionGeometry(bottom)
+    const dimLine = g.segments.find((s) => s.kind === 'dim')!
+    expect(dimLine.a.y).toBeGreaterThan(4100)
+  })
+
+  it('room faces: every inner wall face, split at openings', () => {
+    const r = computeAutoAnnotations(plan())
+    const room = r.dims.filter((d) => d.id.startsWith('auto-room:'))
+    expect(room).toHaveLength(8) // 2 rectangular rooms x 4 faces
+    const all = room.map(spans)
+    // left room: x 100..2950 clear (2850); the bottom face is split by the window: 800 | 1200 | 850
+    expect(all).toContainEqual(expect.arrayContaining([1200]))
+    const bottomLeft = room.find((d) => d.points.every((p) => Math.abs(p.y - 3900) < 1) && d.points.some((p) => p.x < 1000))!
+    expect(spans(bottomLeft).sort((a, b) => a - b)).toEqual([800, 850, 1200])
+    // the partition face in each room is split by the door
+    const doorSplit = room.filter((d) => spans(d).includes(900))
+    expect(doorSplit).toHaveLength(2)
+  })
+
+  it('tags: opening heights, wall thickness, furniture size', () => {
+    const r = computeAutoAnnotations(plan())
+    const texts = r.tags.map((t) => t.text)
+    expect(texts).toContain('H=2100')
+    expect(texts).toContain('H=1500  sill 900')
+    expect(texts).toContain('100')
+    expect(texts).toContain('1600×2000')
+    // the window tag sits on the room side (inside, above the bottom wall)
+    const win = r.tags.find((t) => t.id === 'auto-otag:win')!
+    expect(win.center.y).toBeLessThan(3900)
+  })
+
+  it('window reveal dims on both jambs', () => {
+    const rev = computeAutoAnnotations(plan()).dims.filter((d) => d.id.startsWith('auto-reveal:'))
+    expect(rev).toHaveLength(2)
+    for (const d of rev) expect(spans(d)).toEqual([80])
+  })
+
+  it('categories and hidden ids', () => {
+    const base = plan().settings
+    const r = computeAutoAnnotations(plan({ autoDimLayers: { ...base.autoDimLayers, interior: false, thickness: false } }))
+    expect(r.dims.some((d) => d.id.startsWith('auto-room:'))).toBe(false)
+    expect(r.tags.some((t) => t.id.startsWith('auto-thk:'))).toBe(false)
+    const hidden = computeAutoAnnotations(plan({ hiddenAutoDims: ['auto-h'] }))
+    expect(hidden.dims.some((d) => d.id === 'auto-h')).toBe(false)
+    expect(hidden.dims.some((d) => d.id === 'auto-ht')).toBe(true)
+  })
+
+  it('drops annotations of hidden layers', () => {
+    const r = visibleAutoAnnotations(computeAutoAnnotations(plan()), (l) => l !== 'furniture')
+    expect(r.tags.some((t) => t.id.startsWith('auto-fsize:'))).toBe(false)
+    expect(r.tags.some((t) => t.id.startsWith('auto-otag:'))).toBe(true)
+  })
+
+  it('furniture clearance to the nearest walls', () => {
+    const p = plan()
+    const d = furnitureClearanceDims(p.blocks.bed, p.outlines)
+    const len = Object.fromEntries(d.map((x) => [x.id.split(':')[2], Math.round(spans(x)[0])]))
+    // bed spans x 700..2300, y 500..2500; left room clear x 100..2950, y 100..3900
+    expect(len).toEqual({ l: 600, r: 650, t: 400, b: 1400 })
+  })
+
+  it('readable angles', () => {
+    expect(readableAngle({ x: -1, y: 0 })).toBeCloseTo(0)
+    expect(readableAngle({ x: 0, y: 1 })).toBeCloseTo(90)
+    expect(readableAngle({ x: 0, y: -1 })).toBeCloseTo(90)
+  })
+})

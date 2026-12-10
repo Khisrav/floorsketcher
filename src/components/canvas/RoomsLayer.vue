@@ -7,9 +7,11 @@ import { allRooms, labelSizes, roomLabel } from '../../model/rooms'
 const doc = useDocumentStore()
 const sel = useSelectionStore()
 
-const rooms = computed(() =>
-  allRooms(doc).map((r) => {
-    const label = roomLabel(r.name, r.area)
+const rooms = computed(() => {
+  const s = doc.settings
+  const showH = s.autoDimensions && s.autoDimLayers.heights
+  return allRooms(doc).map((r) => {
+    const label = roomLabel(r.name, r.area, showH ? { value: r.height, units: s.units } : undefined)
     return {
       key: r.ref.kind + ':' + r.ref.id,
       kind: r.ref.kind,
@@ -17,11 +19,12 @@ const rooms = computed(() =>
       d: 'M' + r.polygon.map((p) => `${p.x} ${p.y}`).join('L') + 'Z',
       name: label.name,
       area: label.area,
+      height: label.height,
       at: r.labelAt,
-      size: labelSizes(label.name, label.area, r.polygon),
+      size: labelSizes(label.name, label.area, r.polygon, label.height),
     }
-  }),
-)
+  })
+})
 
 const hoverKey = computed(() => {
   const h = sel.hover
@@ -44,6 +47,7 @@ const hoverKey = computed(() => {
       >
         <tspan :x="r.at.x" :dy="-r.size.name * 0.15">{{ r.name }}</tspan>
         <tspan :x="r.at.x" :dy="r.size.name * 0.15 + r.size.area * 1.05" :font-size="r.size.area" font-weight="400" opacity="0.8">{{ r.area }}</tspan>
+        <tspan v-if="r.height" :x="r.at.x" :dy="r.size.area * 1.15" :font-size="r.size.area" font-weight="400" opacity="0.8">{{ r.height }}</tspan>
       </text>
     </g>
   </g>

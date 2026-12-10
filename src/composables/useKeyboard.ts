@@ -126,9 +126,11 @@ export function useKeyboard() {
 
   function onKeyUp(e: KeyboardEvent) {
     if (e.key === 'Shift') view.shiftHeld = false
+    if (e.key === 'Control' || e.key === 'Meta') engine.modReleased()
     if (e.key === ' ') view.spaceHeld = false
   }
   function onBlur() {
+    engine.modReleased()
     view.shiftHeld = false
     view.spaceHeld = false
   }

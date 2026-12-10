@@ -48,6 +48,8 @@ export function escapeXml(s: string): string {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100
+/** White outline behind text so labels stay readable over walls and lines. */
+const halo = (w: number) => `stroke="#fff" stroke-width="${r2(w)}" stroke-linejoin="round" paint-order="stroke"`
 const r4 = (n: number) => Math.round(n * 10000) / 10000
 
 function pathOf(pts: { x: number; y: number }[]): string {
@@ -71,7 +73,9 @@ function drawScene(s: Scene, scale: number): string {
       out.push(
         `<text x="${r2(r.at.x)}" y="${r2(r.at.y)}" text-anchor="middle" fill="#000" ${font} font-size="${r2(ns)}" font-weight="700">` +
           `<tspan x="${r2(r.at.x)}" dy="${r2(-ns * 0.15)}">${escapeXml(r.name)}</tspan>` +
-          `<tspan x="${r2(r.at.x)}" dy="${r2(ns * 0.15 + as * 1.05)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.areaText)}</tspan></text>`,
+          `<tspan x="${r2(r.at.x)}" dy="${r2(ns * 0.15 + as * 1.05)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.areaText)}</tspan>` +
+          (r.heightText ? `<tspan x="${r2(r.at.x)}" dy="${r2(as * 1.15)}" font-size="${r2(as)}" font-weight="400">${escapeXml(r.heightText)}</tspan>` : '') +
+          `</text>`,
       )
     }
     out.push('</g>')
@@ -121,7 +125,7 @@ function drawScene(s: Scene, scale: number): string {
   }
 
   // dimensions + notes
-  if (s.dimensions.length || s.texts.length) {
+  if (s.dimensions.length || s.texts.length || s.tags.length) {
     out.push('<g class="annotations">')
     for (const d of s.dimensions) {
       out.push(`<g stroke="#000" fill="#000" stroke-width="${mm(HAIR)}">`)
@@ -130,9 +134,19 @@ function drawScene(s: Scene, scale: number): string {
         out.push(`<line x1="${r2(t.a.x)}" y1="${r2(t.a.y)}" x2="${r2(t.b.x)}" y2="${r2(t.b.y)}" stroke-width="${mm(WALL_STROKE)}"/>`)
       for (const l of d.labels)
         out.push(
-          `<text transform="translate(${r2(l.at.x)} ${r2(l.at.y)}) rotate(${r2(l.angle)})" font-size="${r2(l.size * k)}" text-anchor="middle" stroke="none" ${font}>${escapeXml(l.text)}</text>`,
+          `<text transform="translate(${r2(l.at.x)} ${r2(l.at.y)}) rotate(${r2(l.angle)})" font-size="${r2(l.size * k)}" text-anchor="middle" ${halo(l.size * k * 0.3)} ${font}>${escapeXml(l.text)}</text>`,
         )
       out.push('</g>')
+    }
+    for (const t of s.tags) {
+      // tags are centred on their anchor: recompute the baseline for the scaled text size
+      const size = t.size * k
+      const a = (t.angle * Math.PI) / 180
+      const x = t.center.x - Math.sin(a) * size * 0.35
+      const y = t.center.y + Math.cos(a) * size * 0.35
+      out.push(
+        `<text transform="translate(${r2(x)} ${r2(y)}) rotate(${r2(t.angle)})" font-size="${r2(size)}" text-anchor="middle" fill="#000" ${halo(size * 0.35)} ${font}>${escapeXml(t.text)}</text>`,
+      )
     }
     for (const t of s.texts) {
       const size = t.size * k

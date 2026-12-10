@@ -1,31 +1,65 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useDocumentStore } from '../../stores/document'
-import { dimensionGeometry, dimensionLabels, dimensionTicks } from '../../model/dimensions'
-import { computeAutoDimensions } from '../../model/autodims'
+import { useSelectionStore } from '../../stores/selection'
+import { useViewStore } from '../../stores/view'
+import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../../model/dimensions'
+import { autoDimsReadable, furnitureClearanceDims, tagBaseline, visibleAutoAnnotations } from '../../model/autodims'
 import { formatLength } from '../../model/units'
-import type { Dimension } from '../../model/types'
+import type { Dimension, Units } from '../../model/types'
 
 const doc = useDocumentStore()
+const sel = useSelectionStore()
+const view = useViewStore()
 
-function build(d: Dimension, units: 'mm' | 'cm' | 'm') {
-  const g = dimensionGeometry(d)
-  return {
-    id: d.id,
-    segs: g.segments,
-    ticks: dimensionTicks(g),
-    labels: dimensionLabels(g, (v) => formatLength(v, units)),
+const r1 = (n: number) => Math.round(n * 10) / 10
+
+/**
+ * All dimensions of a group as two path strings (lines, ticks) plus labels: a few DOM nodes instead of
+ * ~10 per dimension, which keeps large plans with hundreds of automatic dimensions fast to zoom and edit.
+ */
+function buildGroup(list: Dimension[], units: Units) {
+  let segs = ''
+  let ticks = ''
+  const labels: (DimensionLabelPlacement & { key: string })[] = []
+  for (const d of list) {
+    if (d.points.length < 2) continue
+    const g = dimensionGeometry(d)
+    for (const s of g.segments) segs += `M${r1(s.a.x)} ${r1(s.a.y)}L${r1(s.b.x)} ${r1(s.b.y)}`
+    for (const t of dimensionTicks(g)) ticks += `M${r1(t.a.x)} ${r1(t.a.y)}L${r1(t.b.x)} ${r1(t.b.y)}`
+    dimensionLabels(g, (v) => formatLength(v, units)).forEach((l, i) => labels.push({ ...l, key: d.id + ':' + i }))
   }
+  return { segs, ticks, labels }
 }
 
-const dims = computed(() => {
-  const units = doc.settings.units
-  const list = Object.values(doc.dimensions).filter((d) => d.points.length >= 2).map((d) => build(d, units))
-  if (doc.settings.autoDimensions) {
-    for (const d of computeAutoDimensions(doc.graph, doc.outlines)) list.push(build(d, units))
+const autoReadable = computed(() => autoDimsReadable(view.zoom))
+const auto = computed(() =>
+  autoReadable.value ? visibleAutoAnnotations(doc.autoAnnotations, (l) => doc.layers[l].visible) : { dims: [], tags: [] },
+)
+const manualDims = computed(() => buildGroup(Object.values(doc.dimensions), doc.settings.units))
+const autoDims = computed(() => buildGroup(auto.value.dims, doc.settings.units))
+/** Distance-to-wall dimensions of the selected furniture (at most a few items, to stay readable). */
+const clearance = computed(() => {
+  const ids = sel.items.filter((r) => r.kind === 'blocks').map((r) => r.id)
+  if (!ids.length || ids.length > 3 || !doc.layers.furniture.visible) return buildGroup([], doc.settings.units)
+  const list: Dimension[] = []
+  for (const id of ids) {
+    const b = doc.blocks[id]
+    if (b) list.push(...furnitureClearanceDims(b, doc.outlines))
   }
-  return list
+  return buildGroup(list, doc.settings.units)
 })
+const groups = computed(() => [
+  { key: 'manual', color: 'var(--dim)', ...manualDims.value },
+  { key: 'auto', color: 'var(--dim)', ...autoDims.value },
+  { key: 'clearance', color: 'var(--select)', ...clearance.value },
+])
+const tags = computed(() =>
+  auto.value.tags.map((t) => {
+    const at = tagBaseline(t)
+    return { id: t.id, tf: `translate(${r1(at.x)} ${r1(at.y)}) rotate(${t.angle})`, size: t.size, text: t.text }
+  }),
+)
 const texts = computed(() =>
   Object.values(doc.texts).map((t) => ({
     id: t.id,
@@ -38,30 +72,37 @@ const texts = computed(() =>
 
 <template>
   <g class="annotations">
-    <g v-for="d in dims" :key="d.id" stroke="var(--dim)" fill="var(--dim)" stroke-width="1">
-      <line
-        v-for="(s, i) in d.segs"
-        :key="'s' + i"
-        :x1="s.a.x" :y1="s.a.y" :x2="s.b.x" :y2="s.b.y"
-        vector-effect="non-scaling-stroke"
-      />
-      <line
-        v-for="(t, i) in d.ticks"
-        :key="'t' + i"
-        :x1="t.a.x" :y1="t.a.y" :x2="t.b.x" :y2="t.b.y"
-        stroke-width="1.75"
-        vector-effect="non-scaling-stroke"
-      />
+    <g v-for="g in groups" :key="g.key" :stroke="g.color" :fill="g.color">
+      <path v-if="g.segs" :d="g.segs" fill="none" stroke-width="1" vector-effect="non-scaling-stroke" />
+      <path v-if="g.ticks" :d="g.ticks" fill="none" stroke-width="1.75" vector-effect="non-scaling-stroke" />
+      <!-- halo in the canvas colour keeps labels readable over walls and other lines -->
       <text
-        v-for="(l, i) in d.labels"
-        :key="'l' + i"
-        :transform="`translate(${l.at.x} ${l.at.y}) rotate(${l.angle})`"
+        v-for="l in g.labels"
+        :key="l.key"
+        :transform="`translate(${r1(l.at.x)} ${r1(l.at.y)}) rotate(${l.angle})`"
         :font-size="l.size"
         text-anchor="middle"
-        stroke="none"
+        stroke="var(--canvas-bg)"
+        :stroke-width="l.size * 0.3"
+        stroke-linejoin="round"
+        paint-order="stroke"
         style="font-family: system-ui, sans-serif"
       >{{ l.text }}</text>
     </g>
+    <text
+      v-for="t in tags"
+      :key="t.id"
+      :transform="t.tf"
+      :font-size="t.size"
+      text-anchor="middle"
+      fill="var(--dim)"
+      stroke="var(--canvas-bg)"
+      :stroke-width="t.size * 0.35"
+      stroke-linejoin="round"
+      paint-order="stroke"
+      class="pointer-events-none"
+      style="font-family: system-ui, sans-serif"
+    >{{ t.text }}</text>
     <text
       v-for="t in texts"
       :key="t.id"

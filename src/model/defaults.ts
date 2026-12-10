@@ -1,4 +1,4 @@
-import type { BlockKind, FloorDocument, LayerId } from './types'
+import type { AutoDimLayers, BlockKind, FloorDocument, LayerId, Opening } from './types'
 
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'walls', label: 'Walls & rooms' },
@@ -23,6 +23,28 @@ export const BLOCK_DEFAULTS: Record<BlockKind, { width: number; depth: number; l
   stove: { width: 600, depth: 600, label: 'Stove' },
 }
 
+export const DOOR_HEIGHT = 2100
+export const WINDOW_HEIGHT = 1500
+export const WINDOW_SILL = 850
+export const CEILING_HEIGHT = 2700
+
+export const openingHeight = (o: Pick<Opening, 'kind' | 'height'>) => o.height ?? (o.kind === 'door' ? DOOR_HEIGHT : WINDOW_HEIGHT)
+export const openingSill = (o: Pick<Opening, 'sill'>) => o.sill ?? WINDOW_SILL
+
+export const AUTO_DIM_LAYERS: { id: keyof AutoDimLayers; label: string }[] = [
+  { id: 'overall', label: 'Overall sizes' },
+  { id: 'exterior', label: 'Outer wall faces' },
+  { id: 'interior', label: 'Room wall faces' },
+  { id: 'openings', label: 'Door & window heights' },
+  { id: 'heights', label: 'Ceiling heights' },
+  { id: 'thickness', label: 'Wall thickness' },
+  { id: 'furniture', label: 'Furniture sizes' },
+]
+
+export function defaultAutoDimLayers(): AutoDimLayers {
+  return { overall: true, exterior: true, interior: true, openings: true, heights: true, thickness: true, furniture: true }
+}
+
 export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {
   return {
     version: 1,
@@ -31,7 +53,10 @@ export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {
       units: 'mm',
       defaultWallThickness: 300,
       defaultWallType: 'exterior',
-      autoDimensions: false,
+      autoDimensions: true,
+      autoDimLayers: defaultAutoDimLayers(),
+      hiddenAutoDims: [],
+      ceilingHeight: CEILING_HEIGHT,
     },
     layers: {
       walls: { visible: true, locked: false },

@@ -31,9 +31,15 @@ import { pasteClipboard, serializeSelection } from './clipboard'
 
 export function deleteSelection(doc: DocumentStore, items: SelRef[]) {
   if (!items.length) return
-  doc.transact('Delete', (tx) => {
+  const onlyAuto = items.every((r) => r.kind === 'autoDim')
+  doc.transact(onlyAuto ? 'Hide dimension' : 'Delete', (tx) => {
+    const hide: string[] = []
     for (const r of items) {
       switch (r.kind) {
+        case 'autoDim':
+          // automatic dimensions are derived: "deleting" one hides it
+          hide.push(r.id)
+          break
         case 'walls':
           deleteWall(tx, doc.graph, r.id, doc.openings)
           break
@@ -47,6 +53,10 @@ export function deleteSelection(doc: DocumentStore, items: SelRef[]) {
         default:
           tx.remove(r.kind, r.id)
       }
+    }
+    if (hide.length) {
+      const set = new Set([...doc.settings.hiddenAutoDims, ...hide])
+      tx.setMeta('settings', { ...doc.settings, hiddenAutoDims: [...set] })
     }
   })
 }
@@ -282,6 +292,10 @@ export function refShapes(doc: DocumentStore, r: SelRef): Shape[] {
       const d = doc.dimensions[r.id]
       if (!d || d.points.length < 2) return []
       return dimensionGeometry(d).segments.map((s) => ({ pts: [s.a, s.b], closed: false }))
+    }
+    case 'autoDim': {
+      const d = doc.autoAnnotations.dims.find((x) => x.id === r.id)
+      return d ? dimensionGeometry(d).segments.map((s) => ({ pts: [s.a, s.b], closed: false })) : []
     }
     case 'rooms': {
       const room = doc.rooms[r.id]

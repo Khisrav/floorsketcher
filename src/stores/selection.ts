@@ -36,6 +36,7 @@ export const useSelectionStore = defineStore('selection', () => {
 
   function exists(r: SelRef): boolean {
     if (r.kind === 'autoRoom') return doc.detectedRooms.some((d) => d.key === r.id)
+    if (r.kind === 'autoDim') return doc.autoAnnotations.dims.some((d) => d.id === r.id)
     return r.id in (doc as unknown as Record<string, Record<string, unknown>>)[r.kind]
   }
 

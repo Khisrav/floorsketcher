@@ -6,6 +6,7 @@ import { computeWallOutlines, type WallGraph } from '../geometry/walls'
 import { detectRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
+import { computeAutoAnnotations } from '../model/autodims'
 
 const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks']
 
@@ -224,7 +225,11 @@ export const useDocumentStore = defineStore('document', () => {
       for (const [k, val] of Object.entries(src)) rec[k] = Object.freeze({ ...(val as object) })
     }
     name.value = d.name ?? base.name
-    settings.value = { ...base.settings, ...d.settings }
+    settings.value = {
+      ...base.settings,
+      ...d.settings,
+      autoDimLayers: { ...base.settings.autoDimLayers, ...d.settings?.autoDimLayers },
+    }
     layers.value = { ...base.layers, ...d.layers }
     projectId.value = id
     history.clear()
@@ -240,6 +245,17 @@ export const useDocumentStore = defineStore('document', () => {
     return computeWallOutlines(graph)
   })
   const detectedRooms = computed(() => detectRooms(graph, outlines.value))
+  /** Automatic dimensions and tags (empty when switched off). */
+  const autoAnnotations = computed(() =>
+    computeAutoAnnotations({
+      graph,
+      outlines: outlines.value,
+      detectedRooms: detectedRooms.value,
+      openings,
+      blocks,
+      settings: settings.value,
+    }),
+  )
 
   return {
     // state
@@ -261,6 +277,7 @@ export const useDocumentStore = defineStore('document', () => {
     // derived
     outlines,
     detectedRooms,
+    autoAnnotations,
     // edits
     begin,
     transact,

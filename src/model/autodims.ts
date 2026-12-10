@@ -1,13 +1,96 @@
-import type { Dimension, Id, Vec2 } from './types'
+// Automatic dimensions and tags: derived from the document on every change, never stored.
+// Dimension ids are prefixed `auto-` and stable for as long as the entity they measure exists, so the
+// user can hide single ones (DocSettings.hiddenAutoDims). Shared by the canvas, hit testing and export.
+import type { Block, DocSettings, Dimension, Id, LayerId, Opening, Vec2 } from './types'
 import type { WallGraph, WallOutline } from '../geometry/walls'
-import { AUTO_DIM_OFFSET_FAR, AUTO_DIM_OFFSET_NEAR } from './dimensions'
+import type { DetectedRoom } from '../geometry/rooms'
+import { hitWallOutline } from '../geometry/walls'
+import { pointInPolygon, polygonBounds } from '../geometry/polygon'
+import { add, dist, dot, norm, perp, scale, sub } from '../geometry/vec'
+import { AUTO_DIM_OFFSET_FAR, AUTO_DIM_OFFSET_NEAR, DIM_TEXT_SIZE } from './dimensions'
+import { openingFrame, clampOffset } from './openings'
+import { openingHeight, openingSill } from './defaults'
+import { formatLength } from './units'
+
+/** Distance of outer-face chains from the face (mm). */
+export const AUTO_FACE_OFFSET = 450
+/** Distance of room inner-face chains from the face, into the room (mm). */
+export const AUTO_ROOM_OFFSET = 350
+/** Extra distance of the overall chains when outer-face chains are shown (mm). */
+const OVERALL_SHIFT = 300
+/** Room faces shorter than this get no dimension (mm). */
+const MIN_FACE = 250
+/** Text heights (world mm at 1:100). */
+export const TAG_SIZE = 130
+export const THICKNESS_TAG_SIZE = 110
+/** Furthest wall that furniture clearance dims look for (mm). */
+const CLEARANCE_RANGE = 6000
 
 /**
- * Automatic overall dimensions (derived, never stored): an overall horizontal dimension below and a
- * vertical one to the right of the plan's outer wall faces, plus chains of wall-node positions
- * between the bbox edges on the near side. Ids are prefixed `auto-`.
+ * Whether automatic dimensions are worth drawing at a zoom (px per mm): below ~4 px text they are
+ * unreadable noise (and costly on big plans), so the canvas skips them and they are not clickable.
  */
-export function computeAutoDimensions(graph: WallGraph, outlines: Map<Id, WallOutline>): Dimension[] {
+export const autoDimsReadable = (zoom: number) => zoom * DIM_TEXT_SIZE >= 4
+
+/** A short label drawn centred on `center`, rotated by `angle` degrees (SVG rotate). */
+export interface AutoTag {
+  id: string
+  center: Vec2
+  angle: number
+  text: string
+  size: number
+}
+
+export interface AutoAnnotations {
+  dims: Dimension[]
+  tags: AutoTag[]
+}
+
+/** The parts of the document the automatic annotations need (the Pinia store satisfies this). */
+export interface AutoSource {
+  graph: WallGraph
+  outlines: Map<Id, WallOutline>
+  detectedRooms: DetectedRoom[]
+  openings: Record<Id, Opening>
+  blocks: Record<Id, Block>
+  settings: DocSettings
+}
+
+/**
+ * Document layer an automatic dimension or tag belongs to besides 'annotations' (hidden with it),
+ * from its id prefix: opening tags/reveals -> openings, furniture sizes -> furniture, thickness -> walls.
+ */
+export function autoLayerOf(id: string): LayerId | null {
+  if (id.startsWith('auto-otag:') || id.startsWith('auto-reveal:')) return 'openings'
+  if (id.startsWith('auto-fsize:')) return 'furniture'
+  if (id.startsWith('auto-thk:')) return 'walls'
+  return null
+}
+
+/** Drop annotations whose owning layer is hidden. */
+export function visibleAutoAnnotations(a: AutoAnnotations, visible: (l: LayerId) => boolean): AutoAnnotations {
+  const ok = (id: string) => {
+    const l = autoLayerOf(id)
+    return !l || visible(l)
+  }
+  return { dims: a.dims.filter((d) => ok(d.id)), tags: a.tags.filter((t) => ok(t.id)) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Overall dimensions (plan bbox) on all four sides
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Overall size of the plan's outer wall faces on all four sides, plus chains through the wall-node
+ * (axis) positions between the bbox edges on the near row. Bottom/right keep the historical ids
+ * `auto-h`, `auto-h-chain`, `auto-v`, `auto-v-chain`; top/left use `auto-ht*` / `auto-vl*`.
+ */
+export function computeAutoDimensions(
+  graph: WallGraph,
+  outlines: Map<Id, WallOutline>,
+  near = AUTO_DIM_OFFSET_NEAR,
+  far = AUTO_DIM_OFFSET_FAR,
+): Dimension[] {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const o of outlines.values()) {
     for (const p of o.polygon) {
@@ -29,23 +112,407 @@ export function computeAutoDimensions(graph: WallGraph, outlines: Map<Id, WallOu
   const xs = inner(nodes.map((n) => n.x), minX, maxX)
   const ys = inner(nodes.map((n) => n.y), minY, maxY)
   const P = (x: number, y: number): Vec2 => ({ x, y })
-  if (xs.length) {
+  // horizontal dims: the normal points down (+y), so bottom = +offset, top = -offset
+  for (const [id, y, sgn] of [['auto-h', maxY, 1], ['auto-ht', minY, -1]] as const) {
+    if (xs.length) out.push({ id: id + '-chain', kind: 'horizontal', points: [minX, ...xs, maxX].map((x) => P(x, y)), offset: sgn * near })
+    out.push({ id, kind: 'horizontal', points: [P(minX, y), P(maxX, y)], offset: sgn * far })
+  }
+  // vertical dims: the normal points left (-x), so right = -offset, left = +offset
+  for (const [id, x, sgn] of [['auto-v', maxX, -1], ['auto-vl', minX, 1]] as const) {
+    if (ys.length) out.push({ id: id + '-chain', kind: 'vertical', points: [minY, ...ys, maxY].map((y) => P(x, y)), offset: sgn * near })
+    out.push({ id, kind: 'vertical', points: [P(x, minY), P(x, maxY)], offset: sgn * far })
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------
+
+/** Angle (deg) of a direction, flipped so text along it reads left-to-right / bottom-up. */
+export function readableAngle(d: Vec2): number {
+  let a = (Math.atan2(d.y, d.x) * 180) / Math.PI
+  if (a > 90.01 || a <= -90) a += 180
+  if (a > 180) a -= 360
+  return a
+}
+
+/** Baseline anchor (text-anchor middle) that centres a tag vertically on its `center`. */
+export function tagBaseline(t: Pick<AutoTag, 'center' | 'angle' | 'size'>): Vec2 {
+  const a = (t.angle * Math.PI) / 180
+  // local "down" of rotated text in y-down world coordinates
+  return add(t.center, scale({ x: -Math.sin(a), y: Math.cos(a) }, t.size * 0.35))
+}
+
+/** Points along a segment p->q at parameter t (mm), sorted, deduplicated, strictly inside (1 mm). */
+function sortedInside(p: Vec2, dir: Vec2, L: number, pts: Vec2[]): Vec2[] {
+  const ts = pts
+    .map((x) => ({ x, t: dot(sub(x, p), dir) }))
+    .filter((e) => e.t > 1 && e.t < L - 1)
+    .sort((a, b) => a.t - b.t)
+  const out: Vec2[] = []
+  let last = -Infinity
+  for (const e of ts) {
+    if (e.t - last < 1) continue
+    out.push(add(p, scale(dir, e.t)))
+    last = e.t
+  }
+  return out
+}
+
+/** Distance from point x to the infinite line through p with unit direction dir. */
+const lineDist = (x: Vec2, p: Vec2, dir: Vec2) => Math.abs(dot(sub(x, p), perp(dir)))
+
+/** Jamb corner points of an opening on both faces of its wall. */
+function jambCorners(graph: WallGraph, o: Opening): Vec2[] {
+  const f = openingFrame(graph, o)
+  return f ? f.rect : []
+}
+
+/** Side (+1 left of a->b, -1 right) of an opening's wall that faces a room, if exactly one does. */
+function roomSide(graph: WallGraph, rooms: DetectedRoom[], o: Opening): 1 | -1 | null {
+  const f = openingFrame(graph, o)
+  if (!f) return null
+  const probe = (s: number) => add(f.center, scale(f.normal, s * (f.thickness / 2 + 200)))
+  const inL = rooms.some((r) => pointInPolygon(probe(1), r.innerPolygon))
+  const inR = rooms.some((r) => pointInPolygon(probe(-1), r.innerPolygon))
+  if (inL && !inR) return 1
+  if (inR && !inL) return -1
+  return null
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outer wall faces
+// ---------------------------------------------------------------------------------------------
+
+interface Face {
+  p: Vec2
+  q: Vec2
+  dir: Vec2
+  /** +1 = left face of the wall (a->b), -1 = right face. */
+  side: 1 | -1
+  wallId: Id
+}
+
+/**
+ * Wall faces that look onto the outside (neither into a room nor into another wall). A wall with both
+ * faces outside (free-standing, or a plan with no closed rooms yet) only keeps the face that points
+ * away from the plan centre. Each face runs so that perp(dir) points away from the wall.
+ */
+function exteriorFaces(src: AutoSource): Face[] {
+  const { graph, outlines, detectedRooms } = src
+  let cx = 0, cy = 0, n = 0
+  for (const id in graph.nodes) {
+    cx += graph.nodes[id].x
+    cy += graph.nodes[id].y
+    n++
+  }
+  const centre = { x: cx / Math.max(n, 1), y: cy / Math.max(n, 1) }
+  const boxes = detectedRooms.map((r) => polygonBounds(r.innerPolygon))
+  const inRoom = (p: Vec2) =>
+    detectedRooms.some((r, i) => {
+      const b = boxes[i]
+      return p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && pointInPolygon(p, r.innerPolygon)
+    })
+  const outside = (p: Vec2) => !inRoom(p) && hitWallOutline(outlines, p) === null
+  const faces: Face[] = []
+  for (const [wallId, o] of outlines) {
+    const w = graph.walls[wallId]
+    if (!w) continue
+    const left: Face = { p: o.aLeft, q: o.bLeft, dir: norm(sub(o.bLeft, o.aLeft)), side: 1, wallId }
+    const right: Face = { p: o.bRight, q: o.aRight, dir: norm(sub(o.aRight, o.bRight)), side: -1, wallId }
+    const cand: Face[] = []
+    for (const f of [left, right]) {
+      if (dist(f.p, f.q) < MIN_FACE) continue
+      const m = scale(add(f.p, f.q), 0.5)
+      if (outside(add(m, scale(perp(f.dir), 60)))) cand.push(f)
+    }
+    if (cand.length === 2) {
+      const away = (f: Face) => dot(perp(f.dir), sub(scale(add(f.p, f.q), 0.5), centre))
+      faces.push(away(cand[0]) >= away(cand[1]) ? cand[0] : cand[1])
+    } else faces.push(...cand)
+  }
+  return faces
+}
+
+/** Join collinear faces that continue each other (outer face of walls split at T-junctions). */
+function chainFaces(faces: Face[]): Face[][] {
+  const next = new Map<number, number>()
+  const hasPrev = new Set<number>()
+  for (let i = 0; i < faces.length; i++) {
+    for (let j = 0; j < faces.length; j++) {
+      if (i === j || hasPrev.has(j)) continue
+      const a = faces[i], b = faces[j]
+      if (dist(a.q, b.p) < 0.5 && dot(a.dir, b.dir) > 1 - 1e-6) {
+        next.set(i, j)
+        hasPrev.add(j)
+        break
+      }
+    }
+  }
+  const chains: Face[][] = []
+  const used = new Set<number>()
+  const walk = (start: number) => {
+    const c: Face[] = []
+    for (let i: number | undefined = start; i !== undefined && !used.has(i); i = next.get(i)) {
+      used.add(i)
+      c.push(faces[i])
+    }
+    if (c.length) chains.push(c)
+  }
+  for (let i = 0; i < faces.length; i++) if (!hasPrev.has(i)) walk(i)
+  for (let i = 0; i < faces.length; i++) if (!used.has(i)) walk(i) // (cycles cannot be collinear; safety)
+  return chains
+}
+
+function exteriorDims(src: AutoSource): Dimension[] {
+  const byWall = new Map<Id, Opening[]>()
+  for (const id in src.openings) {
+    const o = src.openings[id]
+    let l = byWall.get(o.wallId)
+    if (!l) byWall.set(o.wallId, (l = []))
+    l.push(o)
+  }
+  const out: Dimension[] = []
+  for (const chain of chainFaces(exteriorFaces(src))) {
+    const p = chain[0].p
+    const q = chain[chain.length - 1].q
+    const dir = chain[0].dir
+    const L = dist(p, q)
+    const jambs: Vec2[] = []
+    for (const f of chain) for (const o of byWall.get(f.wallId) ?? []) for (const c of jambCorners(src.graph, o)) if (lineDist(c, p, dir) < 1) jambs.push(c)
     out.push({
-      id: 'auto-h-chain',
-      kind: 'horizontal',
-      points: [minX, ...xs, maxX].map((x) => P(x, maxY)),
-      offset: AUTO_DIM_OFFSET_NEAR,
+      id: `auto-ext:${chain[0].wallId}:${chain[0].side}`,
+      kind: 'aligned',
+      points: [p, ...sortedInside(p, dir, L, jambs), q],
+      offset: AUTO_FACE_OFFSET,
     })
   }
-  out.push({ id: 'auto-h', kind: 'horizontal', points: [P(minX, maxY), P(maxX, maxY)], offset: AUTO_DIM_OFFSET_FAR })
-  if (ys.length) {
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Room inner faces
+// ---------------------------------------------------------------------------------------------
+
+/** Drop duplicate and collinear vertices of a closed polygon. */
+function simplify(pts: Vec2[]): Vec2[] {
+  let cur = pts.filter((p, i) => dist(p, pts[(i + 1) % pts.length]) > 0.5)
+  for (let changed = true; changed && cur.length > 3; ) {
+    changed = false
+    for (let i = 0; i < cur.length; i++) {
+      const a = cur[(i + cur.length - 1) % cur.length], b = cur[i], c = cur[(i + 1) % cur.length]
+      const u = norm(sub(b, a)), v = norm(sub(c, b))
+      if (Math.abs(u.x * v.y - u.y * v.x) < 1e-6 && dot(u, v) > 0) {
+        cur = cur.filter((_, j) => j !== i)
+        changed = true
+        break
+      }
+    }
+  }
+  return cur
+}
+
+function roomDims(src: AutoSource): Dimension[] {
+  const out: Dimension[] = []
+  for (const room of src.detectedRooms) {
+    const poly = simplify(room.innerPolygon)
+    if (poly.length < 3) continue
+    const walls = new Set(room.wallIds)
+    const corners: Vec2[] = []
+    for (const id in src.openings) if (walls.has(src.openings[id].wallId)) corners.push(...jambCorners(src.graph, src.openings[id]))
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length]
+      const L = dist(p, q)
+      if (L < MIN_FACE) continue
+      const dir = norm(sub(q, p))
+      const m = scale(add(p, q), 0.5)
+      const inward = pointInPolygon(add(m, scale(perp(dir), 20)), room.innerPolygon) ? 1 : -1
+      const onEdge = corners.filter((c) => lineDist(c, p, dir) < 1)
+      out.push({
+        id: `auto-room:${room.key}:${i}`,
+        kind: 'aligned',
+        points: [p, ...sortedInside(p, dir, L, onEdge), q],
+        offset: inward * AUTO_ROOM_OFFSET,
+      })
+    }
+  }
+  return out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Openings: height tags and reveal depths
+// ---------------------------------------------------------------------------------------------
+
+function openingAnnotations(src: AutoSource, out: AutoAnnotations) {
+  const units = src.settings.units
+  const fmt = (v: number) => formatLength(v, units)
+  for (const id in src.openings) {
+    const o = src.openings[id]
+    const f = openingFrame(src.graph, o)
+    if (!f) continue
+    const ht = f.thickness / 2
+    const inside = roomSide(src.graph, src.detectedRooms, o)
+    // doors: tag on the side the leaf does not swing into; windows: on the room side
+    const tagSide = o.kind === 'door' ? (-o.side as 1 | -1) : (inside ?? o.side)
+    const text = o.kind === 'door' ? `H=${fmt(openingHeight(o))}` : `H=${fmt(openingHeight(o))}  sill ${fmt(openingSill(o))}`
+    out.tags.push({
+      id: `auto-otag:${id}`,
+      // beyond the room-face dimension row (line + label) when that row is shown
+      center: add(f.center, scale(f.normal, tagSide * (ht + (src.settings.autoDimLayers.interior ? AUTO_ROOM_OFFSET + TAG_SIZE * 2.6 : TAG_SIZE * 1.4)))),
+      angle: readableAngle(f.dir),
+      text,
+      size: TAG_SIZE,
+    })
+    if (o.kind === 'window' && o.reveal && o.reveal > 0 && o.reveal < f.thickness) {
+      const s = inside ?? o.side
+      for (const [j, away] of [[f.start, -1], [f.end, 1]] as const) {
+        const p0 = add(j, scale(f.normal, s * ht))
+        const p1 = add(j, scale(f.normal, s * (ht - o.reveal)))
+        const ddir = norm(sub(p1, p0))
+        out.dims.push({
+          id: `auto-reveal:${id}:${away < 0 ? 's' : 'e'}`,
+          kind: 'aligned',
+          points: [p0, p1],
+          // put the dimension line on the wall next to the jamb, away from the opening
+          offset: dot(scale(f.dir, away), perp(ddir)) * 160,
+        })
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wall thickness, furniture sizes
+// ---------------------------------------------------------------------------------------------
+
+function thicknessTags(src: AutoSource, out: AutoTag[]) {
+  const { graph } = src
+  const byWall = new Map<Id, Opening[]>()
+  for (const id in src.openings) {
+    const o = src.openings[id]
+    const l = byWall.get(o.wallId) ?? []
+    l.push(o)
+    byWall.set(o.wallId, l)
+  }
+  for (const id in graph.walls) {
+    const w = graph.walls[id]
+    const a = graph.nodes[w.a], b = graph.nodes[w.b]
+    if (!a || !b) continue
+    const L = dist(a, b)
+    if (L < 400) continue
+    // the middle of the longest stretch of wall without an opening
+    const cuts = (byWall.get(id) ?? [])
+      .map((o) => {
+        const c = clampOffset(o.offset, o.width, L)
+        return [c - o.width / 2, c + o.width / 2] as const
+      })
+      .sort((x, y) => x[0] - y[0])
+    let best = { from: 0, len: 0 }
+    let pos = 0
+    for (const [s, e] of [...cuts, [L, L] as const]) {
+      if (s - pos > best.len) best = { from: pos, len: s - pos }
+      pos = Math.max(pos, e)
+    }
+    if (best.len < 300) continue
+    const dir = norm(sub(b, a))
     out.push({
-      id: 'auto-v-chain',
-      kind: 'vertical',
-      points: [minY, ...ys, maxY].map((y) => P(maxX, y)),
-      offset: -AUTO_DIM_OFFSET_NEAR,
+      id: `auto-thk:${id}`,
+      center: add(a, scale(dir, best.from + best.len / 2)),
+      angle: readableAngle(dir),
+      text: formatLength(w.thickness, src.settings.units),
+      size: THICKNESS_TAG_SIZE,
     })
   }
-  out.push({ id: 'auto-v', kind: 'vertical', points: [P(maxX, minY), P(maxX, maxY)], offset: -AUTO_DIM_OFFSET_FAR })
+}
+
+function furnitureTags(src: AutoSource, out: AutoTag[]) {
+  const units = src.settings.units
+  for (const id in src.blocks) {
+    const b = src.blocks[id]
+    const text = `${formatLength(b.width, units)}×${formatLength(b.depth, units)}`
+    const size = Math.max(40, Math.min(TAG_SIZE, (b.width * 0.85) / (text.length * 0.58), b.depth * 0.4))
+    const r = (b.rotation * Math.PI) / 180
+    out.push({ id: `auto-fsize:${id}`, center: { x: b.x, y: b.y }, angle: readableAngle({ x: Math.cos(r), y: Math.sin(r) }), text, size })
+  }
+}
+
+/**
+ * Distances from each side of a furniture block to the nearest wall face straight ahead of it (up to
+ * 6 m), as aligned dimensions. Shown for the selected block only.
+ */
+export function furnitureClearanceDims(b: Block, outlines: Map<Id, WallOutline>): Dimension[] {
+  const r = (b.rotation * Math.PI) / 180
+  const ux = { x: Math.cos(r), y: Math.sin(r) }
+  const uy = perp(ux)
+  const c = { x: b.x, y: b.y }
+  const out: Dimension[] = []
+  const sides: [Vec2, number, string][] = [
+    [ux, b.width / 2, 'r'],
+    [scale(ux, -1), b.width / 2, 'l'],
+    [uy, b.depth / 2, 'b'],
+    [scale(uy, -1), b.depth / 2, 't'],
+  ]
+  for (const [u, half, tag] of sides) {
+    const m = add(c, scale(u, half))
+    if (hitWallOutline(outlines, m)) continue
+    let best = CLEARANCE_RANGE
+    for (const o of outlines.values()) {
+      const pts = o.polygon
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], e = pts[(i + 1) % pts.length]
+        const t = rayHit(m, u, a, e)
+        if (t !== null && t > 0.5 && t < best) best = t
+      }
+    }
+    if (best >= CLEARANCE_RANGE) continue
+    out.push({ id: `sel-clear:${b.id}:${tag}`, kind: 'aligned', points: [m, add(m, scale(u, best))], offset: 0 })
+  }
+  return out
+}
+
+/** Ray o + t*u against segment ab: t, or null. */
+function rayHit(o: Vec2, u: Vec2, a: Vec2, b: Vec2): number | null {
+  const e = sub(b, a)
+  const den = u.x * e.y - u.y * e.x
+  if (Math.abs(den) < 1e-12) return null
+  const w = sub(a, o)
+  const t = (w.x * e.y - w.y * e.x) / den
+  const s = (w.x * u.y - w.y * u.x) / den
+  return s >= 0 && s <= 1 ? t : null
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/** Every automatic dimension and tag of a document, honouring the per-category toggles. */
+export function computeAutoAnnotations(src: AutoSource): AutoAnnotations {
+  const out: AutoAnnotations = { dims: [], tags: [] }
+  const s = src.settings
+  if (!s.autoDimensions) return out
+  const on = s.autoDimLayers
+  const overall = on.overall
+    ? computeAutoDimensions(src.graph, src.outlines, AUTO_DIM_OFFSET_NEAR + (on.exterior ? OVERALL_SHIFT : 0), AUTO_DIM_OFFSET_FAR + (on.exterior ? OVERALL_SHIFT : 0))
+    : []
+  out.dims.push(...overall)
+  if (on.exterior) {
+    // an unbroken outer-face chain along a whole side of the plan only repeats the overall size there
+    const totals = overall.filter((d) => !d.id.endsWith('-chain'))
+    const repeats = (d: Dimension) =>
+      d.points.length === 2 &&
+      totals.some((t) => {
+        const [p, q] = t.points
+        const [a, b] = d.points
+        return (dist(a, p) < 1 && dist(b, q) < 1) || (dist(a, q) < 1 && dist(b, p) < 1)
+      })
+    out.dims.push(...exteriorDims(src).filter((d) => !repeats(d)))
+  }
+  if (on.interior) out.dims.push(...roomDims(src))
+  if (on.openings) openingAnnotations(src, out)
+  if (on.thickness) thicknessTags(src, out.tags)
+  if (on.furniture) furnitureTags(src, out.tags)
+  if (s.hiddenAutoDims.length) {
+    const hidden = new Set(s.hiddenAutoDims)
+    out.dims = out.dims.filter((d) => !hidden.has(d.id))
+  }
   return out
 }
