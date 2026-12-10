@@ -27,6 +27,7 @@ const SNAP_LABEL: Record<string, string> = {
   onwall: 'On wall',
   angle: 'Angle',
   extension: 'Extension',
+  tracking: 'Tracking',
 }
 const zoomInput = computed({
   get: () => view.zoomPercent,
@@ -53,6 +54,15 @@ function setUnits(u: Units) {
         {{ view.snapEnabled ? SNAP_LABEL[view.activeSnap] : 'off' }}
       </button>
     </span>
+ <button
+      v-if="view.snapEnabled"
+      class="font-medium"
+      :class="view.snapOptions.tracking ? 'text-orange-600 dark:text-orange-400' : 'text-slate-400 line-through'"
+      title="Toggle tracking guides (align with wall endpoints)"
+      @click="view.snapOptions.tracking = !view.snapOptions.tracking"
+    >
+      Track
+    </button>
     <span v-if="view.shiftHeld" class="font-medium text-sky-600 dark:text-sky-400">Angle lock</span>
     <span v-if="tools.input" class="rounded bg-sky-600 px-1.5 font-mono text-white">{{ tools.input }}</span>
     <div class="flex-1" />

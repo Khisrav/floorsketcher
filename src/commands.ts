@@ -82,6 +82,12 @@ export function useCommands(): Command[] {
     { id: 'view.100', title: 'Zoom to 1:100 (100%)', group: 'View', shortcut: 'Shift+0', run: () => view.setZoomPercent(100) },
     { id: 'view.grid', title: 'Toggle grid', group: 'View', shortcut: "Ctrl+'", run: () => (view.showGrid = !view.showGrid) },
     { id: 'view.snap', title: 'Toggle snapping', group: 'View', shortcut: 'F3', run: () => (view.snapEnabled = !view.snapEnabled) },
+    {
+      id: 'view.tracking',
+      title: 'Toggle tracking guides',
+      group: 'View',
+      run: () => (view.snapOptions.tracking = !view.snapOptions.tracking),
+    },
     { id: 'view.theme', title: 'Toggle light/dark theme', group: 'View', run: view.toggleTheme },
     {
       id: 'doc.autodim',

@@ -118,6 +118,11 @@ interface EndBuild {
   minus: Vec2[]
   centre: Vec2 | null
   plus: Vec2[]
+  /** The join corners on the minus / plus edge that this wall must reach for the joins at this node
+   *  to tile (= minus[0] / last of plus, except for T through walls, which end square but whose
+   *  stems still rely on the through wall extending past the stem's corner on its face). */
+  minusCorner: Vec2
+  plusCorner: Vec2
 }
 
 interface SectorBuild {
@@ -126,9 +131,24 @@ interface SectorBuild {
   /** Points of the minus side of inc[s+1] (from its edge towards centre). */
   minusJ: Vec2[]
   face: Vec2[]
+  /** Inner corner (sector < 180°): its corner lies inward along both walls (positive depth). */
+  convex: boolean
+}
+
+/** Per-node build state (degree >= 2), kept so joins can be redone after short-wall demotions. */
+interface NodeBuild {
+  n: Vec2
+  list: IncidentWall[]
+  sectors: SectorBuild[]
+  /** Index of the empty straight sector of a T-join, or -1. */
+  free: number
+  /** Sectors switched to overlap joins because a wall next to them is too short (lazily created). */
+  demoted: Uint8Array | null
 }
 
 const TWO_PI = Math.PI * 2
+/** Tolerance (mm) for the short-wall checks (corner overlap along a wall, polygon simplicity). */
+const SHORT_EPS = 1e-6
 
 /** Compute joined outlines for all walls. Must be O(total degree · log) and robust to
  *  zero-length walls, collinear joins (straight continuation -> no visible seam),
@@ -145,6 +165,17 @@ const TWO_PI = Math.PI * 2
  *  - T (degree ≥ 3 with one collinear sector): the two through walls end square at the node (their
  *    faces stay continuous), stems end flush on the through wall's face.
  *  - otherwise each end includes the node as centre point (spokes), so 3+ way joins tile exactly.
+ *
+ *  Short walls: an inner (convex) corner lies inward along the wall, at a depth of up to the
+ *  neighbour's thickness. When the corners of the two ends of a wall meet or pass each other on
+ *  one side (wall shorter than its neighbours' joins), or the outline would otherwise not be a
+ *  simple polygon, the offending convex sectors are switched to an *overlap* join: both walls of
+ *  the sector end square at the node (through the node centre), so each covers its own footprint
+ *  there and the overlap is drawn by both. Such a demotion only moves corners outward (towards the
+ *  node), so it never creates new conflicts; it is applied once. Walls of normal length keep their
+ *  joins exactly. Every returned polygon is simple with negative signedArea (y-down), except
+ *  degenerate (zero-length) walls, which get a collapsed 4-point outline at node a.
+ *  The room faces in the join data (NodeJoin.sectors) always keep the true corners.
  *  The returned map also carries join data, see getWallJoins().
  */
 export function computeWallOutlines(g: WallGraph): Map<Id, WallOutline> {
@@ -157,6 +188,7 @@ export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>
   const ends = new Map<Id, { a?: EndBuild; b?: EndBuild }>()
   const slots = new Map<Id, { a: number; b: number }>()
   const nodes = new Map<Id, NodeJoin>()
+  const builds = new Map<Id, NodeBuild>()
 
   const setEnd = (e: IncidentWall, end: EndBuild) => {
     let r = ends.get(e.wallId)
@@ -183,53 +215,43 @@ export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>
       const py = e.dir.x * e.half
       const pm = { x: n.x - px, y: n.y - py }
       const pp = { x: n.x + px, y: n.y + py }
-      setEnd(e, { minus: [pm], centre: null, plus: [pp] })
+      setEnd(e, { minus: [pm], centre: null, plus: [pp], minusCorner: pm, plusCorner: pp })
       nodes.set(nodeId, { nodeId, pos: n, inc: list, sectors: [[pm, pp]], tee: false })
       continue
     }
 
     const sectors: SectorBuild[] = new Array(deg)
+    const faces: Vec2[][] = new Array(deg)
     let free = -1
     for (let s = 0; s < deg; s++) {
       const ei = list[s]!
       const ej = list[(s + 1) % deg]!
       let delta = ej.angle - ei.angle
       if (s === deg - 1) delta += TWO_PI
-      sectors[s] = buildSector(n, ei, ej, delta)
+      faces[s] = (sectors[s] = buildSector(n, ei, ej, delta)).face
       if (free < 0 && deg >= 3 && Math.abs(delta - Math.PI) < COLLINEAR_TOL) free = s
     }
-
-    if (free >= 0) {
-      // T-join: through walls k (= inc[free]) and i (= inc[free+1]); stems on the +perp(d_i) side.
-      const ki = free
-      const ii = (free + 1) % deg
-      const ek = list[ki]!
-      const ei = list[ii]!
-      const nx = -ei.dir.y
-      const ny = ei.dir.x
-      const hf = Math.min(ei.half, ek.half)
-      const centreT = { x: n.x + nx * hf, y: n.y + ny * hf }
-      for (let x = 0; x < deg; x++) {
-        const e = list[x]!
-        const before = sectors[(x - 1 + deg) % deg]!
-        const after = sectors[x]!
-        if (x === ii) {
-          setEnd(e, { minus: before.minusJ, centre: null, plus: [{ x: n.x + nx * e.half, y: n.y + ny * e.half }] })
-        } else if (x === ki) {
-          setEnd(e, { minus: [{ x: n.x + nx * e.half, y: n.y + ny * e.half }], centre: null, plus: after.plusI })
-        } else {
-          setEnd(e, { minus: before.minusJ, centre: centreT, plus: after.plusI })
-        }
-      }
-    } else {
-      for (let x = 0; x < deg; x++) {
-        setEnd(list[x]!, { minus: sectors[(x - 1 + deg) % deg]!.minusJ, centre: n, plus: sectors[x]!.plusI })
-      }
-    }
-    nodes.set(nodeId, { nodeId, pos: n, inc: list, sectors: sectors.map((s) => s.face), tee: free >= 0 })
+    const nb: NodeBuild = { n, list, sectors, free, demoted: null }
+    builds.set(nodeId, nb)
+    assignEnds(nb, setEnd)
+    nodes.set(nodeId, { nodeId, pos: n, inc: list, sectors: faces, tee: free >= 0 })
   }
 
   const outlines = new Map<Id, WallOutline>()
+  // Nodes with demoted sectors, and walls whose outline must be rebuilt / re-validated.
+  let demotedNodes: Set<Id> | null = null
+  let redo: Set<Id> | null = null
+  const demote = (nodeId: Id, slot: number, side: 'plus' | 'minus') => {
+    const nb = builds.get(nodeId)
+    if (!nb) return
+    const deg = nb.list.length
+    const s = side === 'plus' ? slot : (slot - 1 + deg) % deg
+    if (!nb.sectors[s]!.convex) return
+    if (!nb.demoted) nb.demoted = new Uint8Array(deg)
+    nb.demoted[s] = 1
+    ;(demotedNodes ??= new Set()).add(nodeId)
+  }
+
   for (const id in g.walls) {
     const w = g.walls[id]!
     const A = g.nodes[w.a]
@@ -242,21 +264,237 @@ export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>
       outlines.set(w.id, { wallId: w.id, polygon: [p, { ...p }, { ...p }, { ...p }], aLeft: p, bLeft: p, bRight: p, aRight: p })
       continue
     }
-    const aPts = endPoints(e.a) // aRight ... aLeft
-    const bPts = endPoints(e.b) // bLeft ... bRight
-    const aLeft = aPts[aPts.length - 1]!
-    const aRight = aPts[0]!
-    const bLeft = bPts[0]!
-    const bRight = bPts[bPts.length - 1]!
-    const polygon: Vec2[] = [aLeft]
-    for (const p of bPts) polygon.push(p)
-    for (let k = 0; k < aPts.length - 1; k++) polygon.push(aPts[k]!)
-    outlines.set(w.id, { wallId: w.id, polygon, aLeft, aRight, bLeft, bRight })
+    const aPts = endPoints(e.a)
+    const bPts = endPoints(e.b)
+    const o = buildOutline(w.id, aPts, bPts)
+    outlines.set(w.id, o)
+    const flags = checkOutline(o, aPts, bPts, e.a, e.b, A, B)
+    if (flags === 0) continue
+    ;(redo ??= new Set()).add(w.id)
+    // Left side = plus side at a, minus side at b; right side = minus at a, plus at b.
+    const s = slots.get(w.id)!
+    if (flags & 1) demote(w.a, s.a, 'plus')
+    if (flags & 2) demote(w.a, s.a, 'minus')
+    if (flags & 4) demote(w.b, s.b, 'minus')
+    if (flags & 8) demote(w.b, s.b, 'plus')
+  }
+
+  if (redo) {
+    for (const nodeId of demotedNodes ?? []) {
+      const nb = builds.get(nodeId)!
+      const deg = nb.list.length
+      for (let s = 0; s < deg; s++) {
+        if (!nb.demoted![s]) continue
+        nb.sectors[s] = overlapSector(nb.n, nb.list[s]!, nb.list[(s + 1) % deg]!, nb.sectors[s]!.face)
+      }
+      assignEnds(nb, setEnd)
+      for (const e of nb.list) redo.add(e.wallId)
+    }
+    for (const id of redo) {
+      const w = g.walls[id]!
+      const e = ends.get(id)!
+      const A = g.nodes[w.a]!
+      const B = g.nodes[w.b]!
+      const aPts = endPoints(e.a!)
+      const bPts = endPoints(e.b!)
+      const o = buildOutline(id, aPts, bPts)
+      // Demotions only move corners towards their node, so this holds unless the caps themselves
+      // are malformed (extreme thickness ratios at sharp angles): fall back to the bare footprint.
+      outlines.set(id, checkOutline(o, aPts, bPts, e.a!, e.b!, A, B) === 0 ? o : footprint(id, A, B, w.thickness))
+    }
   }
 
   const joins: WallJoins = { nodes, slots }
   joinCache.set(outlines, joins)
   return { outlines, joins }
+}
+
+/** Set the end builds of all walls at a node of degree >= 2 from its sectors. */
+function assignEnds(nb: NodeBuild, setEnd: (e: IncidentWall, end: EndBuild) => void) {
+  const { n, list, sectors, free, demoted } = nb
+  const deg = list.length
+  if (free >= 0) {
+    // T-join: through walls k (= inc[free]) and i (= inc[free+1]); stems on the +perp(d_i) side.
+    const ki = free
+    const ii = (free + 1) % deg
+    const ek = list[ki]!
+    const ei = list[ii]!
+    const nx = -ei.dir.y
+    const ny = ei.dir.x
+    const hf = Math.min(ei.half, ek.half)
+    const centreT = { x: n.x + nx * hf, y: n.y + ny * hf }
+    for (let x = 0; x < deg; x++) {
+      const e = list[x]!
+      const bi = (x - 1 + deg) % deg
+      const before = sectors[bi]!
+      const after = sectors[x]!
+      if (x === ii) {
+        const plus = after.plusI
+        setEnd(e, {
+          minus: before.minusJ,
+          centre: null,
+          plus: [{ x: n.x + nx * e.half, y: n.y + ny * e.half }],
+          minusCorner: before.minusJ[0]!,
+          plusCorner: plus[plus.length - 1]!,
+        })
+      } else if (x === ki) {
+        const plus = after.plusI
+        setEnd(e, {
+          minus: [{ x: n.x + nx * e.half, y: n.y + ny * e.half }],
+          centre: null,
+          plus,
+          minusCorner: before.minusJ[0]!,
+          plusCorner: plus[plus.length - 1]!,
+        })
+      } else {
+        // With any overlap join at the node, stems end through the node itself (so that neighbouring
+        // stems still share their spoke and the demoted ones cover their own footprint).
+        const centre = demoted ? n : centreT
+        const plus = after.plusI
+        setEnd(e, { minus: before.minusJ, centre, plus, minusCorner: before.minusJ[0]!, plusCorner: plus[plus.length - 1]! })
+      }
+    }
+  } else {
+    for (let x = 0; x < deg; x++) {
+      const minus = sectors[(x - 1 + deg) % deg]!.minusJ
+      const plus = sectors[x]!.plusI
+      setEnd(list[x]!, { minus, centre: n, plus, minusCorner: minus[0]!, plusCorner: plus[plus.length - 1]! })
+    }
+  }
+}
+
+/** Outline polygon from the end point lists aPts (aRight ... aLeft) and bPts (bLeft ... bRight). */
+function buildOutline(wallId: Id, aPts: Vec2[], bPts: Vec2[]): WallOutline {
+  const aLeft = aPts[aPts.length - 1]!
+  const aRight = aPts[0]!
+  const bLeft = bPts[0]!
+  const bRight = bPts[bPts.length - 1]!
+  const polygon: Vec2[] = [aLeft]
+  for (const p of bPts) polygon.push(p)
+  for (let k = 0; k < aPts.length - 1; k++) polygon.push(aPts[k]!)
+  return { wallId, polygon, aLeft, aRight, bLeft, bRight }
+}
+
+/** Square-ended footprint of a wall (last-resort outline). */
+function footprint(wallId: Id, A: Vec2, B: Vec2, thickness: number): WallOutline {
+  const L = Math.hypot(B.x - A.x, B.y - A.y)
+  const h = Math.max(0, thickness) / 2
+  const px = (-(B.y - A.y) / L) * h
+  const py = ((B.x - A.x) / L) * h
+  const aLeft = { x: A.x + px, y: A.y + py }
+  const bLeft = { x: B.x + px, y: B.y + py }
+  const bRight = { x: B.x - px, y: B.y - py }
+  const aRight = { x: A.x - px, y: A.y - py }
+  return { wallId, polygon: [aLeft, bLeft, bRight, aRight], aLeft, aRight, bLeft, bRight }
+}
+
+/**
+ * Validate a wall outline against short-wall conflicts. Returns 0 when it is fine, otherwise bit
+ * flags of the end sides whose convex sectors should be demoted: 1 = a-left, 2 = a-right,
+ * 4 = b-left, 8 = b-right (16 = malformed without a conflicting side). Fast path: the two end caps
+ * are separated along the wall axis (always the case for walls longer than their joins).
+ */
+function checkOutline(o: WallOutline, aPts: Vec2[], bPts: Vec2[], ea: EndBuild, eb: EndBuild, A: Vec2, B: Vec2): number {
+  const dx = B.x - A.x
+  const dy = B.y - A.y
+  const L = Math.hypot(dx, dy)
+  const ux = dx / L
+  const uy = dy / L
+  // Each side: the join corner at a must stay before the one at b (positions along a->b). Left side
+  // = plus side at a, minus side at b.
+  const tAL = (ea.plusCorner.x - A.x) * ux + (ea.plusCorner.y - A.y) * uy
+  const tAR = (ea.minusCorner.x - A.x) * ux + (ea.minusCorner.y - A.y) * uy
+  const tBL = (eb.minusCorner.x - A.x) * ux + (eb.minusCorner.y - A.y) * uy
+  const tBR = (eb.plusCorner.x - A.x) * ux + (eb.plusCorner.y - A.y) * uy
+  let flags = 0
+  if (tAL > tBL - SHORT_EPS) flags |= (tAL > SHORT_EPS ? 1 : 0) | (tBL < L - SHORT_EPS ? 4 : 0)
+  if (tAR > tBR - SHORT_EPS) flags |= (tAR > SHORT_EPS ? 2 : 0) | (tBR < L - SHORT_EPS ? 8 : 0)
+  if (flags) return flags
+  // Fast path: cap A strictly before cap B along the axis, and both caps strictly monotone across
+  // the wall (lateral s = perp(d)·p increasing from aRight to aLeft, decreasing from bLeft to bRight).
+  // Then the polygon is simple with the usual orientation.
+  let ok = true
+  let maxA = -Infinity
+  let prev = -Infinity
+  for (const p of aPts) {
+    const rx = p.x - A.x
+    const ry = p.y - A.y
+    const t = rx * ux + ry * uy
+    const s = ry * ux - rx * uy
+    if (t > maxA) maxA = t
+    if (s <= prev + SHORT_EPS) ok = false
+    prev = s
+  }
+  let minB = Infinity
+  prev = Infinity
+  for (const p of bPts) {
+    const rx = p.x - A.x
+    const ry = p.y - A.y
+    const t = rx * ux + ry * uy
+    const s = ry * ux - rx * uy
+    if (t < minB) minB = t
+    if (s >= prev - SHORT_EPS) ok = false
+    prev = s
+  }
+  if ((ok && maxA < minB - SHORT_EPS) || isSimpleOutline(o.polygon)) return 0
+  return 31
+}
+
+/** Strictly simple polygon (no zero-length edges, no fold-backs, non-adjacent edges keep apart)
+ *  with negative signedArea (the orientation of all wall outlines). O(n²); n is small. */
+function isSimpleOutline(p: Vec2[]): boolean {
+  const n = p.length
+  if (n < 3) return false
+  let area = 0
+  for (let i = 0; i < n; i++) {
+    const a = p[i]!
+    const b = p[(i + 1) % n]!
+    const c = p[(i + 2) % n]!
+    area += a.x * b.y - b.x * a.y
+    const ex = b.x - a.x
+    const ey = b.y - a.y
+    const l = Math.hypot(ex, ey)
+    if (l < SHORT_EPS) return false
+    const fx = c.x - b.x
+    const fy = c.y - b.y
+    if (Math.abs(ex * fy - ey * fx) <= SHORT_EPS * l && ex * fx + ey * fy < 0) return false
+  }
+  if (area >= 0) return false
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue
+      if (segmentsTouch(p[i]!, p[(i + 1) % n]!, p[j]!, p[(j + 1) % n]!)) return false
+    }
+  }
+  return true
+}
+
+/** Do segments ab and cd intersect or come within SHORT_EPS of each other? */
+function segmentsTouch(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o1 = orient(a, b, c)
+  const o2 = orient(a, b, d)
+  const o3 = orient(c, d, a)
+  const o4 = orient(c, d, b)
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) return true
+  return (
+    pointSegDist(a, c, d) < SHORT_EPS ||
+    pointSegDist(b, c, d) < SHORT_EPS ||
+    pointSegDist(c, a, b) < SHORT_EPS ||
+    pointSegDist(d, a, b) < SHORT_EPS
+  )
+}
+
+function orient(a: Vec2, b: Vec2, c: Vec2): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+function pointSegDist(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const l2 = dx * dx + dy * dy
+  let t = l2 > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
 }
 
 function endPoints(e: EndBuild): Vec2[] {
@@ -287,27 +525,37 @@ function buildSector(n: Vec2, ei: IncidentWall, ej: IncidentWall, delta: number)
   if (Math.abs(delta - Math.PI) < COLLINEAR_TOL) {
     if (Math.abs(ei.half - ej.half) < 1e-9) {
       const q = { x: (pi.x + pj.x) / 2, y: (pi.y + pj.y) / 2 }
-      return { plusI: [q], minusJ: [q], face: [q] }
+      return { plusI: [q], minusJ: [q], face: [q], convex: false }
     }
-    return { plusI: [pi], minusJ: [pj], face: [pj, pi] }
+    return { plusI: [pi], minusJ: [pj], face: [pj, pi], convex: false }
   }
+  const convex = delta < Math.PI
   if (delta > COLLINEAR_TOL) {
     const c = lineIntersect(pi, ei.dir, pj, ej.dir)
     if (c) {
       const limit = MITER_LIMIT * Math.max(ei.half, ej.half)
-      if (dist(c, n) <= limit) return { plusI: [c], minusJ: [c], face: [c] }
+      if (dist(c, n) <= limit) return { plusI: [c], minusJ: [c], face: [c], convex }
       if (delta < Math.PI) {
         // Convex (inner) corner: this is the true meeting point of the two faces; keep it unless it
-        // lies beyond the end of either wall (very sharp V with short walls).
+        // lies beyond the end of either wall (very sharp V with short walls), or behind the node on
+        // one of them (nearly straight continuation with a thickness change: long thin wedge).
         const ai = (c.x - n.x) * ei.dir.x + (c.y - n.y) * ei.dir.y
         const aj = (c.x - n.x) * ej.dir.x + (c.y - n.y) * ej.dir.y
-        if (ai <= ei.length && aj <= ej.length) return { plusI: [c], minusJ: [c], face: [c] }
+        if (ai >= 0 && aj >= 0 && ai <= ei.length && aj <= ej.length) return { plusI: [c], minusJ: [c], face: [c], convex }
       }
     }
   }
   // Bevel (sharp reflex corner, or overlapping / parallel walls).
   const m = { x: (pi.x + pj.x) / 2, y: (pi.y + pj.y) / 2 }
-  return { plusI: [m, pi], minusJ: [pj, m], face: [pj, pi] }
+  return { plusI: [m, pi], minusJ: [pj, m], face: [pj, pi], convex }
+}
+
+/** Overlap join of a convex sector (short-wall fallback): both walls end square at the node, so
+ *  each keeps its own footprint there; the face (room corner) is unchanged. */
+function overlapSector(n: Vec2, ei: IncidentWall, ej: IncidentWall, face: Vec2[]): SectorBuild {
+  const pi = { x: n.x - ei.dir.y * ei.half, y: n.y + ei.dir.x * ei.half }
+  const pj = { x: n.x + ej.dir.y * ej.half, y: n.y - ej.dir.x * ej.half }
+  return { plusI: [pi], minusJ: [pj], face, convex: true }
 }
 
 /** Find a wall whose interior (excluding the end portions within `tol` of its nodes) passes within

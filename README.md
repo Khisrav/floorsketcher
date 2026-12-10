@@ -9,6 +9,7 @@ offline.
 npm install
 npm run dev        # development server
 npm test           # Vitest unit tests (geometry, model, stores, export)
+npm run test:e2e   # Playwright tests driving the real UI (builds + serves a production snapshot)
 npm run build      # type-check + production build (with service worker)
 npm run preview    # serve the production build
 ```
@@ -34,8 +35,15 @@ Other shortcuts: Ctrl+K command palette, Ctrl+Z / Ctrl+Shift+Z undo/redo, Ctrl+C
 duplicate, Ctrl+A select all, Delete, arrows nudge (Shift = ×10), Shift+H / Shift+V mirror, F3 toggle snapping,
 Ctrl+' toggle grid, Shift+1 zoom to fit, Shift+0 zoom to 1:100, Ctrl+S save file, Ctrl+O open file.
 
+Walls stay connected while you edit: moving, rotating, mirroring or nudging walls (and paste-at-cursor)
+splits and joins them wherever they end on or cross other walls, and renamed rooms keep their names when
+their outline changes. Offset pastes and Ctrl+D duplicates join on their first move.
+
 Snapping (with on-canvas indicators): grid, endpoints, midpoints, wall intersections, perpendicular, on-wall,
-and 45° angle lock with Shift. Units: mm (default), cm or m — status bar or palette.
+and 45° angle lock with Shift.
+Tracking guides: the cursor lines up horizontally/vertically with nearby wall endpoints and with the point
+the current segment started from (dotted guides; two guides lock to their crossing; a guide crossing a wall
+snaps onto it; with Shift the 45° ray stops on a guide). Toggle with "Track" in the status bar. Units: mm (default), cm or m — status bar or palette.
 
 Export (top-right): PNG (150/300 dpi), SVG, Print/PDF (browser print dialog) at 1:50 or 1:100 on A4/A3 or
 fit-to-drawing with a title block, and DXF (via maker.js, layers WALLS, OPENINGS, FURNITURE, ROOMS, DIMENSIONS,

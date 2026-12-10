@@ -196,3 +196,118 @@ export function mergeNodes(tx: Tx, g: WallGraph, from: Id, into: Id, openings: R
 export function wallPoints(g: WallGraph, w: Wall): [Vec2, Vec2] {
   return [g.nodes[w.a], g.nodes[w.b]]
 }
+
+/**
+ * Restore planarity around walls edited in `tx` (moved, rotated, pasted...): walls must only meet
+ * at shared nodes, or room detection and wall joins break. For every wall touched by the
+ * transaction (directly or through one of its nodes):
+ *  - nodes that coincide with another node are merged;
+ *  - an endpoint lying on another wall's interior splits that wall and connects to it (T-junction);
+ *  - a node of another wall lying on this wall's interior splits this wall;
+ *  - two walls crossing in their interiors are both split at the crossing (X-junction);
+ *  - duplicate walls (same two nodes, e.g. from collinear overlaps) are removed.
+ * Call it right before `tx.commit()`. Cost is O(dirty walls × walls), paid once per edit.
+ */
+export function planarize(tx: Tx, g: WallGraph, openings: Record<Id, Opening>): void {
+  const dirtyNodes = new Set<Id>(tx.touched('nodes').filter((id) => g.nodes[id]))
+  const queue: Id[] = []
+  const queued = new Set<Id>()
+  const enqueue = (id: Id) => {
+    if (g.walls[id] && !queued.has(id)) {
+      queued.add(id)
+      queue.push(id)
+    }
+  }
+  for (const id of tx.touched('walls')) enqueue(id)
+  if (dirtyNodes.size) for (const k in g.walls) if (dirtyNodes.has(g.walls[k].a) || dirtyNodes.has(g.walls[k].b)) enqueue(k)
+  if (!queue.length) return
+  for (const id of queue) {
+    const w = g.walls[id]
+    if (w) {
+      dirtyNodes.add(w.a)
+      dirtyNodes.add(w.b)
+    }
+  }
+
+  // 1. merge coincident nodes
+  for (const n of dirtyNodes) {
+    const p = g.nodes[n]
+    if (!p) continue
+    for (const k in g.nodes) {
+      if (k !== n && dist(g.nodes[k], p) <= MERGE_TOL) {
+        mergeNodes(tx, g, n, k, openings)
+        for (const w of wallsAtNode(g, k)) {
+          queued.delete(w.id)
+          enqueue(w.id)
+        }
+        break
+      }
+    }
+  }
+
+  // 2. split at touches and crossings until no dirty wall has any left
+  let guard = 20 * (Object.keys(g.walls).length + 10)
+  while (queue.length && guard-- > 0) {
+    const id = queue.shift()!
+    queued.delete(id)
+    const w = g.walls[id]
+    if (!w) continue
+    const A = g.nodes[w.a]
+    const B = g.nodes[w.b]
+    if (!A || !B) continue
+    const crossings = findCrossings(g, A, B, new Set([id]))
+    const c = crossings.find((x) => x.nodeId !== w.a && x.nodeId !== w.b && !(x.wallId && sharesNode(g, x.wallId, w)))
+    if (!c) continue
+    let at: Id
+    if (c.nodeId) {
+      // another wall's node lies on this wall: split this wall there
+      const n = splitWall(tx, g, id, g.nodes[c.nodeId], openings)
+      if (n !== c.nodeId) mergeNodes(tx, g, n, c.nodeId, openings)
+      at = c.nodeId
+    } else if (c.wallId && g.walls[c.wallId]) {
+      const endNode = c.t <= 1e-6 ? w.a : c.t >= 1 - 1e-6 ? w.b : null
+      const n1 = splitWall(tx, g, c.wallId, c.point, openings)
+      if (endNode) {
+        // this wall's endpoint touches the other wall's interior (T-junction)
+        if (n1 !== endNode) mergeNodes(tx, g, n1, endNode, openings)
+        at = endNode
+      } else {
+        const n2 = splitWall(tx, g, id, g.nodes[n1], openings)
+        if (n2 !== n1) mergeNodes(tx, g, n2, n1, openings)
+        at = n1
+      }
+    } else continue
+    for (const x of wallsAtNode(g, at)) enqueue(x.id)
+    enqueue(id)
+  }
+
+  // 3. drop duplicate walls between the same two nodes
+  const seen = new Map<string, Id>()
+  for (const k of Object.keys(g.walls)) {
+    const w = g.walls[k]
+    const key = w.a < w.b ? `${w.a}|${w.b}` : `${w.b}|${w.a}`
+    const prev = seen.get(key)
+    if (!prev) {
+      seen.set(key, k)
+      continue
+    }
+    // keep the thicker wall; move openings of the dropped one onto it
+    const keep = g.walls[prev].thickness >= w.thickness ? prev : k
+    const drop = keep === prev ? k : prev
+    const kw = g.walls[keep]
+    const dw = g.walls[drop]
+    for (const o in openings) {
+      const op = openings[o]
+      if (op.wallId !== drop) continue
+      const flip = kw.a !== dw.a
+      tx.set('openings', o, flip ? { ...op, wallId: keep, offset: wallLength(g, kw) - op.offset, side: (-op.side) as 1 | -1 } : { ...op, wallId: keep })
+    }
+    tx.remove('walls', drop)
+    seen.set(key, keep)
+  }
+}
+
+function sharesNode(g: WallGraph, otherId: Id, w: Wall): boolean {
+  const o = g.walls[otherId]
+  return !!o && (o.a === w.a || o.a === w.b || o.b === w.a || o.b === w.b)
+}

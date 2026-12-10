@@ -3,7 +3,8 @@ import { computed, markRaw, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import { createEmptyDoc } from '../model/defaults'
 import type { Collection, DocSettings, EntityOf, FloorDocument, LayerId, LayerState } from '../model/types'
 import { computeWallOutlines, type WallGraph } from '../geometry/walls'
-import { detectRooms } from '../geometry/rooms'
+import { detectRooms, type DetectedRoom } from '../geometry/rooms'
+import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
 
 const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks']
@@ -24,6 +25,8 @@ export interface Tx {
   patch<C extends Collection>(coll: C, id: string, patch: Partial<EntityOf<C>>): void
   remove(coll: Collection, id: string): void
   setMeta<K extends MetaKey>(key: K, value: MetaValues[K]): void
+  /** Ids of entities in `coll` written or removed by this transaction so far. */
+  touched(coll: Collection): string[]
   /** Revert everything done so far in this tx but keep it open (useful for drag tools). */
   rollback(): void
   commit(label?: string): void
@@ -81,7 +84,12 @@ export const useDocumentStore = defineStore('document', () => {
   class TxImpl implements Tx {
     changes = new Map<string, Change>()
     open = true
-    constructor(public label: string) {}
+    /** Rooms as they were when the transaction began (used to carry room names over). */
+    roomsBefore: DetectedRoom[] | null = null
+    constructor(public label: string) {
+      // only worth capturing when some room has a custom name
+      if (Object.keys(roomMeta).length) this.roomsBefore = detectedRooms.value
+    }
     private touch(coll: Collection | 'meta', id: string) {
       const key = coll + '\u0000' + id
       if (!this.changes.has(key))
@@ -109,12 +117,18 @@ export const useDocumentStore = defineStore('document', () => {
       this.touch('meta', key)
       rawSet('meta', key, value)
     }
+    touched(coll: Collection) {
+      const out: string[] = []
+      for (const c of this.changes.values()) if (c.coll === coll) out.push(c.id)
+      return out
+    }
     rollback() {
       for (const c of [...this.changes.values()].reverse()) rawSet(c.coll, c.id, c.before)
       this.changes.clear()
     }
     commit(label?: string) {
       if (!this.open) return
+      this.carryRoomNames()
       this.open = false
       if (active === this) active = null
       const changes: Change[] = []
@@ -123,6 +137,28 @@ export const useDocumentStore = defineStore('document', () => {
         if (after !== c.before) changes.push({ ...c, after } as Change)
       }
       if (changes.length) history.push({ label: label ?? this.label, changes, time: Date.now() })
+    }
+    /**
+     * Auto-room names are keyed by the room's node loop, which changes whenever a wall on its
+     * outline is split or moved. Re-attach each orphaned name to the new room that contains the
+     * old room's label point (when a room is split in two, the part holding the label keeps it).
+     */
+    private carryRoomNames() {
+      const before = this.roomsBefore
+      if (!before) return
+      let graphTouched = false
+      for (const c of this.changes.values()) if (c.coll === 'nodes' || c.coll === 'walls') { graphTouched = true; break }
+      if (!graphTouched) return
+      const after = detectedRooms.value
+      const afterKeys = new Set(after.map((r) => r.key))
+      for (const old of before) {
+        const meta = roomMeta[old.key]
+        if (!meta || afterKeys.has(old.key)) continue
+        const p = labelPoint(old.innerPolygon)
+        const target = after.find((r) => !roomMeta[r.key] && pointInPolygon(p, r.innerPolygon))
+        if (target) this.set('roomMeta', target.key, meta)
+        this.remove('roomMeta', old.key)
+      }
     }
     cancel() {
       if (!this.open) return

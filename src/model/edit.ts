@@ -3,7 +3,7 @@
 import type { DocumentStore, Tx } from '../stores/document'
 import type { Id, LayerId, SelRef, SelectableKind, Vec2 } from './types'
 import { LAYER_OF } from './types'
-import { deleteWall, mergeNodes, splitWall, wallsAtNode } from './ops'
+import { deleteWall, mergeNodes, planarize, splitWall, wallsAtNode } from './ops'
 import { offsetAlongWall, openingFrame } from './openings'
 import { dimensionGeometry } from './dimensions'
 import { blockCorners } from './blocks'
@@ -190,7 +190,10 @@ export function applyTransform(tx: Tx, doc: DocumentStore, t: TransformTargets, 
 export function transformSelection(doc: DocumentStore, items: SelRef[], m: Affine, label: string) {
   const t = collectTargets(doc, items)
   if (targetsEmpty(t)) return
-  doc.transact(label, (tx) => applyTransform(tx, doc, t, m))
+  doc.transact(label, (tx) => {
+    applyTransform(tx, doc, t, m)
+    planarize(tx, doc.graph, doc.openings)
+  })
 }
 
 export function moveSelection(doc: DocumentStore, items: SelRef[], dx: number, dy: number, label = 'Move') {

@@ -7,7 +7,7 @@ import type { SnapResult } from '../geometry/snap'
 import { add, closestOnSegment, deg, dist, dot, norm, perp, rad, scale, sub } from '../geometry/vec'
 import { selKey } from '../stores/selection'
 import { queryRect } from './hittest'
-import { mergeNodes, wallsAtNode } from '../model/ops'
+import { mergeNodes, planarize, wallsAtNode } from '../model/ops'
 import { offsetAlongWall, openingFrame } from '../model/openings'
 import {
   applyTransform,
@@ -20,6 +20,12 @@ import {
 } from '../model/edit'
 import { boundsCenter, rotation, translation, type Bounds } from '../model/transform'
 import { formatLength } from '../model/units'
+
+/** Commit an edit after re-joining any walls it made touch or cross (keeps rooms detectable). */
+function commitEdit(tx: Tx, doc: DocumentStore) {
+  planarize(tx, doc.graph, doc.openings)
+  tx.commit()
+}
 
 // ---------------------------------------------------------------------------------------------
 // Handles (shared with HandlesLayer.vue): world positions, hit-tested in screen pixels.
@@ -559,11 +565,11 @@ export const selectTool: ToolDef = {
       if (commit) {
         if (s.mode === 'move') {
           connectMovedNodes(s)
-          s.tx.commit()
+          commitEdit(s.tx, doc)
         } else if (s.mode === 'node') {
           dropNode(s.tx, doc, s.nodeId, s.snap)
-          s.tx.commit()
-        } else if (s.mode === 'parallel' || s.mode === 'rotate') s.tx.commit()
+          commitEdit(s.tx, doc)
+        } else if (s.mode === 'parallel' || s.mode === 'rotate') commitEdit(s.tx, doc)
       } else if (s.mode === 'move' || s.mode === 'node' || s.mode === 'parallel' || s.mode === 'rotate') s.tx.cancel()
       reset()
     }
@@ -739,7 +745,7 @@ export const selectTool: ToolDef = {
             s.snap = null
           }
           connectMovedNodes(s)
-          s.tx.commit()
+          commitEdit(s.tx, doc)
         } else if (s.mode === 'node') {
           if (!s.anchor || mm <= 0) return
           s.tx.rollback()
@@ -747,16 +753,16 @@ export const selectTool: ToolDef = {
           const p = add(s.anchor, scale(dir, mm))
           s.tx.set('nodes', s.nodeId, { id: s.nodeId, x: p.x, y: p.y })
           dropNode(s.tx, doc, s.nodeId, null)
-          s.tx.commit()
+          commitEdit(s.tx, doc)
         } else if (s.mode === 'parallel') {
           s.tx.rollback()
           applyParallel(s, (s.offset < 0 ? -1 : 1) * Math.abs(mm))
-          s.tx.commit()
+          commitEdit(s.tx, doc)
         } else if (s.mode === 'rotate') {
           const v = parseFloat(raw.replace(',', '.'))
           if (!isFinite(v)) return
           applyRotate(s, -v)
-          s.tx.commit()
+          commitEdit(s.tx, doc)
         } else return
         tools.clearOverlay()
         tools.input = ''

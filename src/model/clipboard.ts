@@ -8,6 +8,7 @@ import { faceKey } from '../geometry/rooms'
 import { type Bounds, boundsCenter, boundsValid, emptyBounds, extendBounds, transformBlock, transformDimension, transformRoom, transformText, translation } from './transform'
 import { deleteSelection, textCorners } from './edit'
 import { blockCorners } from './blocks'
+import { planarize } from './ops'
 
 export interface ClipboardData {
   nodes: WallNode[]
@@ -159,6 +160,9 @@ export function pasteClipboard(
       const id = newId('o')
       tx.set('openings', id, { ...o, id, wallId })
     }
+    // Paste-at-cursor is a deliberate placement: join it to the walls it touches. Offset pastes and
+    // duplicates are staging copies that usually overlap the original, so they join on their first move.
+    if (opts.at) planarize(tx, doc.graph, doc.openings)
     for (const rm of data.roomMeta) {
       const ids = rm.nodeIds.map((n) => nodeMap.get(n))
       if (ids.some((x) => !x)) continue

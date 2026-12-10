@@ -39,6 +39,8 @@ export interface SnapRequest {
   excludeWalls?: Set<string>
   /** Disable object snaps (grid/angle only). */
   gridOnly?: boolean
+  /** Extra tracking-guide sources (e.g. earlier points of a polygon being drawn). */
+  trackPoints?: Vec2[]
 }
 
 export interface ToolContext {

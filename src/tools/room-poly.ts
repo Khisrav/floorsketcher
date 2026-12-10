@@ -31,7 +31,7 @@ export const roomPolyTool: ToolDef = {
 
     function snapAt(p: Vec2, shift: boolean) {
       const last = pts[pts.length - 1] ?? null
-      lastSnap = ctx.snap(p, { from: last, angleLock: shift && !!last })
+      lastSnap = ctx.snap(p, { from: last, angleLock: shift && !!last, trackPoints: pts })
       cursor = lastSnap.point
       if (pts.length >= 3 && dist(cursor, pts[0]!) < closeTol()) cursor = pts[0]!
       return cursor

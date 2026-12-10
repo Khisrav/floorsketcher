@@ -12,6 +12,7 @@ import type { SnapRequest, ToolContext, ToolId, ToolInstance, ToolPointer } from
 
 const SNAP_PX = 10
 const HIT_PX = 6
+const TRACK_PX = 600
 
 let engine: ReturnType<typeof createEngine> | null = null
 
@@ -51,13 +52,16 @@ function createEngine() {
         tolerance: view.px(SNAP_PX),
         gridStep: view.snapStep,
         options: req.gridOnly
-          ? { ...view.snapOptions, endpoints: false, midpoints: false, intersections: false, perpendicular: false, onWall: false }
+          ? { ...view.snapOptions, endpoints: false, midpoints: false, intersections: false, perpendicular: false, onWall: false, tracking: false }
           : { ...view.snapOptions, grid: view.snapOptions.grid && view.showGrid },
         from: req.from ?? null,
         angleLock: lock && !!req.from,
         angleStepDeg: 45,
         excludeNodes: req.excludeNodes,
         excludeWalls: req.excludeWalls,
+        trackPoints: req.trackPoints,
+        // only endpoints reasonably close to the cursor project tracking guides (keeps big plans calm)
+        trackRadius: view.px(TRACK_PX),
       })
     }
     tools.snap = r.kind === 'none' ? null : r

@@ -51,6 +51,18 @@ const snap = computed(() => {
   if (!s || s.kind === 'none') return null
   return { ...S(s.point), kind: s.kind, guide: s.guide ? { a: S(s.guide.a), b: S(s.guide.b) } : null }
 })
+/** Tracking guides: from the source endpoint through the snapped point, extended a little past it. */
+const tracks = computed(() => {
+  const s = tools.snap
+  if (!s?.tracks?.length) return []
+  return s.tracks.map((t, i) => {
+    const a = S(t.from)
+    const b = S(t.to)
+    const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    const ext = 40
+    return { i, a, b: { x: b.x + ((b.x - a.x) / len) * ext, y: b.y + ((b.y - a.y) / len) * ext } }
+  })
+})
 
 const LINE_STYLE: Record<string, { stroke: string; dash?: string; width: number }> = {
   guide: { stroke: 'var(--guide)', dash: '4 4', width: 1 },
@@ -109,6 +121,11 @@ const textW = (t: string) => t.length * 7 + 14
       stroke-width="1.5"
     />
 
+    <!-- tracking guides -->
+    <g v-for="t in tracks" :key="'tr' + t.i">
+      <line :x1="t.a.x" :y1="t.a.y" :x2="t.b.x" :y2="t.b.y" stroke="var(--guide)" stroke-width="1" stroke-dasharray="2 4" />
+      <path :d="`M${t.a.x - 4} ${t.a.y}H${t.a.x + 4}M${t.a.x} ${t.a.y - 4}V${t.a.y + 4}`" stroke="var(--snap)" stroke-width="1.5" />
+    </g>
     <!-- snap indicator -->
     <g v-if="snap">
       <line
@@ -127,6 +144,7 @@ const textW = (t: string) => t.length * 7 + 14
         <path v-else-if="snap.kind === 'perpendicular'" d="M-6 6H6M-6 6V-6M-6 0H0V6" />
         <path v-else-if="snap.kind === 'onwall'" d="M0 -7L7 0 0 7 -7 0Z" />
         <path v-else-if="snap.kind === 'grid'" d="M-5 0H5M0 -5V5" stroke-width="1.5" />
+        <path v-else-if="snap.kind === 'tracking'" d="M-5 -5L5 5M5 -5L-5 5" stroke-width="1.5" />
         <circle v-else r="4" />
       </g>
     </g>

@@ -4,3 +4,6 @@ dev-dist
 *.local
 .DS_Store
 .claude/settings.local.json
+.e2e-dist
+test-results
+playwright-report

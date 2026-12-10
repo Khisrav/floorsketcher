@@ -72,6 +72,7 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
       const faceWalls: Id[] = []
       const centre: Vec2[] = []
       const inner: Vec2[] = []
+      const firstIdx: number[] = []
       let cw = w0
       let cd = d0
       let ok = true
@@ -93,6 +94,7 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
         nodeIds.push(v)
         faceWalls.push(wallIds[cw]!)
         centre.push(nj.pos)
+        firstIdx.push(inner.length)
         for (const p of nj.sectors[s]!) inner.push(p)
         const e = nj.inc[s]!
         const ni = index.get(e.wallId)
@@ -106,19 +108,328 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
       }
       if (!ok || nodeIds.length < 3) continue
       if (shoelace(centre) <= 0) continue
-      const area = shoelace(inner)
+      const poly = faceBacktracks(inner, centre, firstIdx)
+        ? cleanFace(inner, centre, firstIdx)
+        : selfCrosses(inner)
+          ? largestLoop(inner)
+          : inner
+      if (!poly) continue
+      const area = shoelace(poly)
       if (area < MIN_ROOM_AREA) continue
       rooms.push({
         key: faceKey(nodeIds),
         nodeIds,
         centerPolygon: centre.map((p) => ({ x: p.x, y: p.y })),
-        innerPolygon: inner.map((p) => ({ x: p.x, y: p.y })),
+        innerPolygon: poly.map((p) => ({ x: p.x, y: p.y })),
         area,
         wallIds: faceWalls,
       })
     }
   }
   return rooms
+}
+
+/** Tolerance (mm) for face edge lengths. */
+const FACE_EPS = 1e-6
+
+/**
+ * Does the face walk run backwards along some wall? Each step i arrives at centre[i] along the wall
+ * from centre[i-1]; the face edge along that wall runs from the last corner of the previous sector
+ * to inner[firstIdx[i]] and must point the same way as the wall. It does not when the wall is
+ * shorter than the joins at its ends (short jog / stub swallowed by its neighbours) or when walls
+ * overlap (two parallel walls closer than their thickness, connected by a short wall).
+ */
+function faceBacktracks(inner: Vec2[], centre: Vec2[], firstIdx: number[]): boolean {
+  const m = inner.length
+  const n = centre.length
+  for (let i = 0; i < n; i++) {
+    const c0 = centre[(i - 1 + n) % n]!
+    const c1 = centre[i]!
+    const k = firstIdx[i]!
+    const p = inner[(k - 1 + m) % m]!
+    const q = inner[k]!
+    const dx = c1.x - c0.x
+    const dy = c1.y - c0.y
+    if ((q.x - p.x) * dx + (q.y - p.y) * dy < FACE_EPS * Math.hypot(dx, dy)) return true
+  }
+  return false
+}
+
+/**
+ * Clean a face whose walk backtracks: every face edge lies on a line (a wall face, a bevel, a
+ * thickness step or a square wall end) with the room on its left. Edges that end up with negative
+ * length are dropped and their neighbours extended to meet, like edge events of a polygon offset:
+ * - neighbours crossing: they meet at their intersection;
+ * - neighbours parallel, same direction: the one farther from the room is dropped too (e.g. the
+ *   square end of a stub swallowed by the wall it stands on), collinear ones merge;
+ * - neighbours anti-parallel: a corridor between two overlapping walls has closed up; the corridor
+ *   side whose removal lets the remaining edges meet properly is dropped as well.
+ * Returns the cleaned polygon, or null when nothing is left of the face.
+ */
+function cleanFace(inner: Vec2[], centre: Vec2[], firstIdx: number[]): Vec2[] | null {
+  const m = inner.length
+  const n = centre.length
+  // Edge k runs from vertex k to vertex k+1 along the line (inner[k], dir k).
+  const dx = new Float64Array(m)
+  const dy = new Float64Array(m)
+  const wallEdge = new Uint8Array(m)
+  for (let i = 0; i < n; i++) {
+    const c0 = centre[(i - 1 + n) % n]!
+    const c1 = centre[i]!
+    const l = Math.hypot(c1.x - c0.x, c1.y - c0.y)
+    const k = (firstIdx[i]! - 1 + m) % m
+    dx[k] = (c1.x - c0.x) / l
+    dy[k] = (c1.y - c0.y) / l
+    wallEdge[k] = 1
+  }
+  const vx = new Float64Array(m)
+  const vy = new Float64Array(m)
+  const next = new Int32Array(m)
+  const prev = new Int32Array(m)
+  for (let k = 0; k < m; k++) {
+    vx[k] = inner[k]!.x
+    vy[k] = inner[k]!.y
+    next[k] = (k + 1) % m
+    prev[k] = (k - 1 + m) % m
+  }
+  let alive = m
+  const unlink = (k: number) => {
+    next[prev[k]!] = next[k]!
+    prev[next[k]!] = prev[k]!
+    alive--
+  }
+  // Intra-sector edges get their direction from their end points; drop zero-length ones.
+  for (let k = 0; k < m; k++) {
+    if (wallEdge[k]) continue
+    const q = inner[(k + 1) % m]!
+    const l = Math.hypot(q.x - vx[k]!, q.y - vy[k]!)
+    if (l < FACE_EPS) {
+      dx[k] = NaN
+      continue
+    }
+    dx[k] = (q.x - vx[k]!) / l
+    dy[k] = (q.y - vy[k]!) / l
+  }
+  for (let k = 0; k < m; k++) {
+    if (Number.isNaN(dx[k]!) && alive > 3) {
+      unlink(k)
+      // The next edge now starts where the dropped one started (same point within FACE_EPS).
+    }
+  }
+  if (alive < 3) return null
+
+  const len = (k: number) => (vx[next[k]!]! - vx[k]!) * dx[k]! + (vy[next[k]!]! - vy[k]!) * dy[k]!
+  // Intersection of the lines of edges a and b, or null when (nearly) parallel.
+  const meet = (a: number, b: number): Vec2 | null => {
+    const den = dx[a]! * dy[b]! - dy[a]! * dx[b]!
+    if (Math.abs(den) < 1e-9) return null
+    const px = inner[b]!.x - inner[a]!.x
+    const py = inner[b]!.y - inner[a]!.y
+    const t = (px * dy[b]! - py * dx[b]!) / den
+    return { x: inner[a]!.x + dx[a]! * t, y: inner[a]!.y + dy[a]! * t }
+  }
+  // Would edges a -> b (b's start moved to v) both keep a non-negative length?
+  const fits = (a: number, b: number, v: Vec2) =>
+    (v.x - vx[a]!) * dx[a]! + (v.y - vy[a]!) * dy[a]! >= -FACE_EPS &&
+    (vx[next[b]!]! - v.x) * dx[b]! + (vy[next[b]!]! - v.y) * dy[b]! >= -FACE_EPS
+  // Join edge a directly to edge b (everything between is already unlinked).
+  const join = (a: number, b: number): void => {
+    if (alive < 3) return
+    const v = meet(a, b)
+    if (v) {
+      vx[b] = v.x
+      vy[b] = v.y
+      return
+    }
+    // Parallel: signed offset of b's line to the left of a's.
+    const off = (inner[b]!.x - inner[a]!.x) * -dy[a]! + (inner[b]!.y - inner[a]!.y) * dx[a]!
+    if (dx[a]! * dx[b]! + dy[a]! * dy[b]! > 0) {
+      if (Math.abs(off) < FACE_EPS) {
+        // Collinear: merge b into a.
+        unlink(b)
+        return
+      }
+      // Keep the line nearer the room (to the left); drop the other.
+      if (off > 0) {
+        const pa = prev[a]!
+        unlink(a)
+        join(pa, b)
+      } else {
+        const nb = next[b]!
+        unlink(b)
+        join(a, nb)
+      }
+      return
+    }
+    // Anti-parallel: a closed corridor. Drop b (a meets b's successor) or a (a's predecessor meets b).
+    const nb = next[b]!
+    const pa = prev[a]!
+    const vb = meet(a, nb)
+    if (vb && fits(a, nb, vb)) {
+      unlink(b)
+      join(a, nb)
+      return
+    }
+    const va = meet(pa, b)
+    unlink(a)
+    if (va && fits(pa, b, va)) join(pa, b)
+    else join(pa, b)
+  }
+
+  for (let guard = 0; guard < 4 * m && alive >= 3; guard++) {
+    // Find an edge running backwards.
+    let bad = -1
+    let k = next[0]!
+    // Start from any alive edge: walk the ring once.
+    let start = -1
+    for (let j = 0; j < m; j++) if (next[prev[j]!] === j && prev[next[j]!] === j) { start = j; break }
+    if (start < 0) return null
+    k = start
+    do {
+      if (len(k) < -FACE_EPS) {
+        bad = k
+        break
+      }
+      k = next[k]!
+    } while (k !== start)
+    if (bad < 0) break
+    const a = prev[bad]!
+    const b = next[bad]!
+    unlink(bad)
+    join(a, b)
+  }
+  if (alive < 3) return null
+  const out: Vec2[] = []
+  let start = -1
+  for (let j = 0; j < m; j++) if (next[prev[j]!] === j && prev[next[j]!] === j) { start = j; break }
+  if (start < 0) return null
+  let k = start
+  do {
+    const p = { x: vx[k]!, y: vy[k]! }
+    const last = out[out.length - 1]
+    if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= FACE_EPS) out.push(p)
+    k = next[k]!
+  } while (k !== start)
+  while (out.length > 1 && Math.hypot(out[0]!.x - out[out.length - 1]!.x, out[0]!.y - out[out.length - 1]!.y) < FACE_EPS) out.pop()
+  // Pockets cut off by a wall face further along (several short walls swallowed by one thick wall)
+  // still cross the rest of the face.
+  return largestLoop(out)
+}
+
+/** Split a face polygon at its self-crossings and keep the largest room-oriented (positive) loop.
+ *  Negative loops are pockets inside walls; small positive ones are slivers pinched off by
+ *  overlapping walls. */
+function largestLoop(pts: Vec2[]): Vec2[] | null {
+  let best: Vec2[] | null = null
+  let bestArea = 0
+  for (const loop of simpleLoops(pts, 0)) {
+    const a = shoelace(loop)
+    if (a > bestArea) {
+      bestArea = a
+      best = loop
+    }
+  }
+  return best
+}
+
+/** Do two non-adjacent edges of the closed polygon touch? (walls overlapping without a short wall
+ *  between them, e.g. at a very sharp V). O(n²) with a bounding-box pre-test; n is small. */
+function selfCrosses(p: Vec2[]): boolean {
+  const n = p.length
+  if (n < 4) return false
+  for (let i = 0; i < n; i++) {
+    const a = p[i]!
+    const b = p[(i + 1) % n]!
+    const minX = Math.min(a.x, b.x) - FACE_EPS
+    const maxX = Math.max(a.x, b.x) + FACE_EPS
+    const minY = Math.min(a.y, b.y) - FACE_EPS
+    const maxY = Math.max(a.y, b.y) + FACE_EPS
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) break
+      const c = p[j]!
+      const d = p[(j + 1) % n]!
+      if ((c.x < minX && d.x < minX) || (c.x > maxX && d.x > maxX) || (c.y < minY && d.y < minY) || (c.y > maxY && d.y > maxY)) continue
+      if (touchPoint(a, b, c, d)) return true
+    }
+  }
+  return false
+}
+
+/** Remove repeated points and zero-width spikes (consecutive edges folding back). */
+function dropFolds(pts: Vec2[]): Vec2[] {
+  const out = pts.slice()
+  for (let changed = true; changed && out.length >= 3; ) {
+    changed = false
+    for (let i = 0; i < out.length && out.length >= 3; i++) {
+      const a = out[(i - 1 + out.length) % out.length]!
+      const b = out[i]!
+      const c = out[(i + 1) % out.length]!
+      const ex = b.x - a.x
+      const ey = b.y - a.y
+      const fx = c.x - b.x
+      const fy = c.y - b.y
+      const le = Math.hypot(ex, ey)
+      const lf = Math.hypot(fx, fy)
+      if (le < FACE_EPS || (Math.abs(ex * fy - ey * fx) <= FACE_EPS * Math.max(le, lf) && ex * fx + ey * fy <= 0)) {
+        out.splice(i, 1)
+        changed = true
+        i--
+      }
+    }
+  }
+  return out
+}
+
+/** Split a closed polygon at its self-intersections into loops without crossings. */
+function simpleLoops(pts: Vec2[], depth: number): Vec2[][] {
+  const p = dropFolds(pts)
+  const n = p.length
+  if (n < 3) return []
+  if (depth > 64) return [p]
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue
+      const x = touchPoint(p[i]!, p[i + 1]!, p[j]!, p[(j + 1) % n]!)
+      if (!x) continue
+      const l1: Vec2[] = [x]
+      for (let k = i + 1; k <= j; k++) l1.push(p[k]!)
+      const l2: Vec2[] = [x]
+      for (let k = j + 1; k < n; k++) l2.push(p[k]!)
+      for (let k = 0; k <= i; k++) l2.push(p[k]!)
+      return [...simpleLoops(l1, depth + 1), ...simpleLoops(l2, depth + 1)]
+    }
+  }
+  return [p]
+}
+
+/** A point shared by segments ab and cd (crossing, touching, or start of a collinear overlap). */
+function touchPoint(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Vec2 | null {
+  const rx = b.x - a.x
+  const ry = b.y - a.y
+  const sx = d.x - c.x
+  const sy = d.y - c.y
+  const den = rx * sy - ry * sx
+  const qx = c.x - a.x
+  const qy = c.y - a.y
+  const lr = Math.hypot(rx, ry)
+  const ls = Math.hypot(sx, sy)
+  if (lr < FACE_EPS || ls < FACE_EPS) return null
+  if (Math.abs(den) > 1e-12 * lr * ls) {
+    const t = (qx * sy - qy * sx) / den
+    const u = (qx * ry - qy * rx) / den
+    const et = FACE_EPS / lr
+    const eu = FACE_EPS / ls
+    if (t < -et || t > 1 + et || u < -eu || u > 1 + eu) return null
+    return { x: a.x + rx * t, y: a.y + ry * t }
+  }
+  // Parallel: collinear overlap?
+  if (Math.abs(qx * ry - qy * rx) > FACE_EPS * lr) return null
+  const tc = (qx * rx + qy * ry) / (lr * lr)
+  const td = ((d.x - a.x) * rx + (d.y - a.y) * ry) / (lr * lr)
+  const lo = Math.max(0, Math.min(tc, td))
+  const hi = Math.min(1, Math.max(tc, td))
+  if (lo > hi + FACE_EPS / lr) return null
+  return { x: a.x + rx * lo, y: a.y + ry * lo }
 }
 
 function shoelace(pts: Vec2[]): number {

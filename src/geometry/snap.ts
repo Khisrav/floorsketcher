@@ -2,7 +2,17 @@ import type { Id, Vec2 } from '../model/types'
 import type { WallGraph } from './walls'
 import { closestOnSegment, segmentIntersect } from './vec'
 
-export type SnapKind = 'none' | 'grid' | 'endpoint' | 'midpoint' | 'intersection' | 'perpendicular' | 'onwall' | 'angle' | 'extension'
+export type SnapKind =
+  | 'none'
+  | 'grid'
+  | 'endpoint'
+  | 'midpoint'
+  | 'intersection'
+  | 'perpendicular'
+  | 'onwall'
+  | 'angle'
+  | 'extension'
+  | 'tracking'
 
 export interface SnapOptions {
   grid: boolean
@@ -11,6 +21,8 @@ export interface SnapOptions {
   intersections: boolean
   perpendicular: boolean
   onWall: boolean
+  /** Horizontal/vertical tracking guides through nearby wall endpoints (object snap tracking). */
+  tracking?: boolean
 }
 
 export interface SnapInput {
@@ -30,6 +42,10 @@ export interface SnapInput {
   excludeNodes?: Set<Id>
   /** Wall ids to ignore. */
   excludeWalls?: Set<Id>
+  /** Extra tracking sources besides wall endpoints and `from` (e.g. earlier points of a polygon). */
+  trackPoints?: Vec2[]
+  /** Only wall endpoints within this distance of the cursor act as tracking sources (default ∞). */
+  trackRadius?: number
 }
 
 export interface SnapResult {
@@ -43,6 +59,8 @@ export interface SnapResult {
   along?: number
   /** Optional guide line to draw (e.g. angle-lock ray, perpendicular foot). */
   guide?: { a: Vec2; b: Vec2 } | null
+  /** Tracking guides: source point → snapped point (one or two lines). */
+  tracks?: { from: Vec2; to: Vec2; axis: 'h' | 'v' }[]
 }
 
 interface NearWall {
@@ -98,13 +116,23 @@ export function snapPoint(input: SnapInput): SnapResult {
     const q = { x: from.x + u.x * t, y: from.y + u.y * t }
     const obj = objectSnap(input, q, from, u)
     if (obj) return obj
+    const tr = options.tracking ? trackOnRay(input, from, u, q) : null
+    if (tr) return tr
     let l = t
     if (options.grid && input.gridStep > 0) l = Math.round(l / input.gridStep) * input.gridStep
     const point = { x: from.x + u.x * l, y: from.y + u.y * l }
     return { point, kind: 'angle', guide: { a: { x: from.x, y: from.y }, b: point } }
   }
-  const obj = objectSnap(input, p, from, null)
+  const obj = objectSnap(input, p, from, null, !!options.tracking)
   if (obj) return obj
+  if (options.tracking) {
+    const tr = track(input, p)
+    if (tr) return tr
+  }
+  if (options.onWall) {
+    const ow = objectSnap({ ...input, options: { ...options, endpoints: false, intersections: false, midpoints: false, perpendicular: false } }, p, from, null)
+    if (ow) return ow
+  }
   if (options.grid && input.gridStep > 0) {
     const s = input.gridStep
     return { point: { x: Math.round(p.x / s) * s, y: Math.round(p.y / s) * s }, kind: 'grid' }
@@ -112,7 +140,7 @@ export function snapPoint(input: SnapInput): SnapResult {
   return { point: { x: p.x, y: p.y }, kind: 'none' }
 }
 
-function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | null): SnapResult | null {
+function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | null, deferOnWall = false): SnapResult | null {
   const { graph: g, options: o } = input
   const tol = input.tolerance
   const tol2 = tol * tol
@@ -217,7 +245,7 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     if (best) return best
   }
 
-  if (o.onWall) {
+  if (o.onWall && !deferOnWall) {
     let best: SnapResult | null = null
     let bestD = tol
     for (const w of near) {
@@ -244,4 +272,144 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     if (best) return best
   }
   return null
+}
+
+// ---------------------------------------------------------------------------------------------
+// Object snap tracking: horizontal / vertical alignment with nearby wall endpoints.
+// ---------------------------------------------------------------------------------------------
+
+interface Align {
+  /** coordinate of the tracking line (x for 'v', y for 'h') */
+  c: number
+  src: Vec2
+  /** distance of the cursor to the line */
+  d: number
+}
+
+/** Best vertical (x = const) and horizontal (y = const) tracking lines within tolerance of `p`. */
+function alignments(input: SnapInput, p: Vec2): { v: Align | null; h: Align | null } {
+  const tol = input.tolerance
+  const r2 = input.trackRadius !== undefined ? input.trackRadius * input.trackRadius : Infinity
+  const exN = input.excludeNodes
+  let v: Align | null = null
+  let h: Align | null = null
+  const consider = (src: Vec2) => {
+    const dx = Math.abs(p.x - src.x)
+    const dy = Math.abs(p.y - src.y)
+    // the source itself (cursor right on it) is an endpoint snap, not tracking
+    if (dx < 1e-6 && dy < 1e-6) return
+    // prefer the closest line; among equally close lines, the nearest source
+    if (dx <= tol && dy > tol && (!v || dx < v.d - 1e-9 || (Math.abs(dx - v.d) <= 1e-9 && dy < Math.abs(p.y - v.src.y))))
+      v = { c: src.x, src: { x: src.x, y: src.y }, d: dx }
+    if (dy <= tol && dx > tol && (!h || dy < h.d - 1e-9 || (Math.abs(dy - h.d) <= 1e-9 && dx < Math.abs(p.x - h.src.x))))
+      h = { c: src.y, src: { x: src.x, y: src.y }, d: dy }
+  }
+  const g = input.graph
+  for (const id in g.nodes) {
+    if (exN?.has(id)) continue
+    const n = g.nodes[id]!
+    const ddx = n.x - p.x
+    const ddy = n.y - p.y
+    if (ddx * ddx + ddy * ddy > r2) continue
+    consider(n)
+  }
+  if (input.from) consider(input.from)
+  if (input.trackPoints) for (const t of input.trackPoints) consider(t)
+  return { v, h }
+}
+
+function track(input: SnapInput, p: Vec2): SnapResult | null {
+  const { v, h } = alignments(input, p)
+  if (!v && !h) return null
+  if (v && h) {
+    const point = { x: v.c, y: h.c }
+    return {
+      point,
+      kind: 'tracking',
+      ...wallThrough(input, point),
+      tracks: [
+        { from: v.src, to: point, axis: 'v' },
+        { from: h.src, to: point, axis: 'h' },
+      ],
+    }
+  }
+  const a = (v ?? h)!
+  const axis: 'v' | 'h' = v ? 'v' : 'h'
+  // Tracking line crossing a nearby wall: snap to that crossing.
+  const onWall = input.options.onWall ? trackLineOnWall(input, p, axis, a.c) : null
+  if (onWall) return { ...onWall, kind: 'tracking', tracks: [{ from: a.src, to: onWall.point, axis }] }
+  let free = axis === 'v' ? p.y : p.x
+  if (input.options.grid && input.gridStep > 0) free = Math.round(free / input.gridStep) * input.gridStep
+  const point = axis === 'v' ? { x: a.c, y: free } : { x: free, y: a.c }
+  return { point, kind: 'tracking', ...wallThrough(input, point), tracks: [{ from: a.src, to: point, axis }] }
+}
+
+/** The wall whose centre line passes through `pt` (so tools connect to it), if any. */
+function wallThrough(input: SnapInput, pt: Vec2): { wallId?: Id; along?: number } {
+  const g = input.graph
+  for (const id in g.walls) {
+    if (input.excludeWalls?.has(id)) continue
+    const w = g.walls[id]!
+    if (input.excludeNodes && (input.excludeNodes.has(w.a) || input.excludeNodes.has(w.b))) continue
+    const A = g.nodes[w.a]
+    const B = g.nodes[w.b]
+    if (!A || !B) continue
+    const c = closestOnSegment(pt, A, B)
+    if (Math.hypot(c.point.x - pt.x, c.point.y - pt.y) < 0.01 && c.t > 0 && c.t < 1)
+      return { wallId: id, along: c.t * Math.hypot(B.x - A.x, B.y - A.y) }
+  }
+  return {}
+}
+
+/** Intersection of the tracking line (x = c or y = c) with a wall centre line near p. */
+function trackLineOnWall(input: SnapInput, p: Vec2, axis: 'v' | 'h', c: number): { point: Vec2; wallId: Id; along: number } | null {
+  const g = input.graph
+  const tol = input.tolerance
+  const exN = input.excludeNodes
+  const exW = input.excludeWalls
+  let best: { point: Vec2; wallId: Id; along: number } | null = null
+  let bestD = tol
+  for (const id in g.walls) {
+    if (exW?.has(id)) continue
+    const w = g.walls[id]!
+    if (exN && (exN.has(w.a) || exN.has(w.b))) continue
+    const A = g.nodes[w.a]
+    const B = g.nodes[w.b]
+    if (!A || !B) continue
+    const a0 = axis === 'v' ? A.x : A.y
+    const b0 = axis === 'v' ? B.x : B.y
+    if (Math.abs(b0 - a0) < 1e-9) continue // parallel to the tracking line
+    const t = (c - a0) / (b0 - a0)
+    if (t < 0 || t > 1) continue
+    const point = { x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t }
+    const d = Math.hypot(point.x - p.x, point.y - p.y)
+    if (d <= bestD) {
+      bestD = d
+      best = { point, wallId: id, along: t * Math.hypot(B.x - A.x, B.y - A.y) }
+    }
+  }
+  return best
+}
+
+/** Angle lock + tracking: where the locked ray from `from` crosses a tracking line near q. */
+function trackOnRay(input: SnapInput, from: Vec2, u: Vec2, q: Vec2): SnapResult | null {
+  const { v, h } = alignments(input, q)
+  let best: SnapResult | null = null
+  let bestD = input.tolerance
+  const tryLine = (a: Align | null, axis: 'v' | 'h') => {
+    if (!a) return
+    const du = axis === 'v' ? u.x : u.y
+    if (Math.abs(du) < 1e-9) return // ray parallel to the line
+    const l = (a.c - (axis === 'v' ? from.x : from.y)) / du
+    if (l <= 0) return
+    const point = { x: from.x + u.x * l, y: from.y + u.y * l }
+    const d = Math.hypot(point.x - q.x, point.y - q.y)
+    if (d <= bestD) {
+      bestD = d
+      best = { point, kind: 'tracking', guide: { a: { x: from.x, y: from.y }, b: point }, tracks: [{ from: a.src, to: point, axis }] }
+    }
+  }
+  tryLine(v, 'v')
+  tryLine(h, 'h')
+  return best
 }

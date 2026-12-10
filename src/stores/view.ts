@@ -34,6 +34,7 @@ export const useViewStore = defineStore('view', () => {
     intersections: true,
     perpendicular: true,
     onWall: true,
+    tracking: true,
     ...(prefs.snapOptions ?? {}),
   })
   /** Cursor in world coords (null when outside the canvas). */
