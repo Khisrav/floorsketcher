@@ -39,6 +39,11 @@ export interface Wall {
   status?: WallStatus
   /** Wall height override (mm); falls back to DocSettings.ceilingHeight. */
   height?: number
+  /**
+   * Curved wall: signed distance (mm) of the arc's midpoint from the chord midpoint, positive to the
+   * left of a->b (+perp). Unset / under 1 mm = straight; capped at half the chord (a semicircle).
+   */
+  sagitta?: number
 }
 
 /**
@@ -157,6 +162,8 @@ export interface AutoDimLayers {
   thickness: boolean
   /** Width x depth written on each furniture item. */
   furniture: boolean
+  /** Radius and length of curved walls. */
+  arcs: boolean
 }
 
 export interface DocSettings {

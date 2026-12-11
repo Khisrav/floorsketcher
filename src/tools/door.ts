@@ -14,6 +14,8 @@ import { newId } from '../model/ids'
 import { formatLength } from '../model/units'
 import { openingHeight, openingSill } from '../model/defaults'
 import { pointInPolygon } from '../geometry/polygon'
+import { pathOfWall, pathPoint } from '../geometry/arc'
+import { wallLength } from '../model/ops'
 
 /**
  * Shared placement tool for doors, windows and niches. Hover a wall to see a ghost centred on the cursor
@@ -38,10 +40,7 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     const tol = Math.max(maxT / 2, ctx.view.px(12))
     const hit = hitWallSegment(g, cur, tol)
     if (!hit) return null
-    const L = Math.hypot(
-      g.nodes[g.walls[hit.wallId].b].x - g.nodes[g.walls[hit.wallId].a].x,
-      g.nodes[g.walls[hit.wallId].b].y - g.nodes[g.walls[hit.wallId].a].y,
-    )
+    const L = wallLength(g, g.walls[hit.wallId])
     const p = preset()
     const width = p.width
     const raw = snapOffset(hit.along, L, ctx.view.px(10))
@@ -87,14 +86,14 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     const f = openingFrame(g, ghost)!
     const o: Overlay = { polys: [{ points: sym.cut, kind: 'ghost', closed: true }], lines: [], arcs: sym.arcs, labels: [] }
     for (const l of sym.lines) o.lines!.push({ a: l.a, b: l.b, kind: 'preview' })
-    const w = g.walls[ghost.wallId]
-    const a = g.nodes[w.a]
+    const path = pathOfWall(g, g.walls[ghost.wallId])!
     const units = ctx.doc.settings.units
     const left = ghost.offset - ghost.width / 2
     const right = f.wallLength - ghost.offset - ghost.width / 2
     const typed = ctx.tools.input
-    o.labels!.push({ at: add(a, scale(f.dir, left / 2)), text: formatLength(left, units), dy: -16 })
-    o.labels!.push({ at: add(a, scale(f.dir, ghost.offset + ghost.width / 2 + right / 2)), text: formatLength(right, units), dy: -16 })
+    const along = (d: number) => pathPoint(path, d / f.wallLength)
+    o.labels!.push({ at: along(left / 2), text: formatLength(left, units), dy: -16 })
+    o.labels!.push({ at: along(ghost.offset + ghost.width / 2 + right / 2), text: formatLength(right, units), dy: -16 })
     o.labels!.push({
       at: f.center,
       text: typed ? `${typed}▌` : formatLength(ghost.width, units),

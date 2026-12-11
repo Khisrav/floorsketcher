@@ -7,7 +7,7 @@ apartment planner. It is built from two screenshots of RemPlanner (the *Пере
 RemPlanner feels good to use mostly because **measurements show up wherever you'd look for them**, with
 nothing to set up first. Section 1 covers that and is the most important part of this list.
 
-> **Status (2026-12-10):** sections 1–4 are done except 1.9 (needs project stages, 5) and 4.5 (curved walls).
+> **Status (2026-12-11):** sections 1–4 are done except 1.9 (needs project stages, 5).
 > Auto dimensions are on by default for new plans; existing plans keep their setting (Dims menu in the status bar).
 > Wall hatching is on for every plan (Document panel → Hatched walls).
 
@@ -69,7 +69,7 @@ Interior face lengths can come from `detectedRooms[].innerPolygon` edges, offset
 | 4.2 | ✅ **Existing / new / demolished walls** | Demolition tab marks walls to remove. Partitions tab adds new walls in a separate style. | One wall state. | 🟡 (ties into 5) |
 | 4.3 | ✅ **Niches, columns, drywall (GKL) boxes** | Niche in a wall, GKL boxes with their own height. | None. | 🟡 |
 | 4.4 | ✅ **Wall height** | Comes from room height; GKL boxes have their own. | None. | 🟢 |
-| 4.5 | *Curved walls* | **Not supported in RemPlanner either.** Adding them would give FloorSketch an edge. | None. | 🔴 |
+| 4.5 | ✅ *Curved walls* | **Not supported in RemPlanner either.** Adding them would give FloorSketch an edge. | None. | 🔴 |
 
 ---
 

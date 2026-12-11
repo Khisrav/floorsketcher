@@ -2,11 +2,12 @@ import type { Opening, Vec2 } from './types'
 import { nicheDepth } from './defaults'
 import type { WallGraph } from '../geometry/walls'
 import { add, dist, norm, perp, scale, sub } from '../geometry/vec'
+import { arcClosest, arcPoint, arcTangent, wallArc, type Arc } from '../geometry/arc'
 
 export interface OpeningFrame {
   /** Centre of the opening on the wall centre line. */
   center: Vec2
-  /** Unit direction of the wall a->b. */
+  /** Unit direction of the wall a->b (at the centre, for a curved wall). */
   dir: Vec2
   /** Unit left normal (perp(dir)). */
   normal: Vec2
@@ -15,9 +16,26 @@ export interface OpeningFrame {
   /** Jamb points on the centre line: start (towards a) and end (towards b). */
   start: Vec2
   end: Vec2
-  /** Rectangle covering the opening through the full wall thickness. */
+  /** Outline of the opening through the full wall thickness (follows the arc of a curved wall). */
   rect: Vec2[]
   wallLength: number
+  /** Curved wall: its arc, and the arc length from a to the start jamb. */
+  arc?: Arc
+  s0?: number
+}
+
+/** Point `along` mm from the start jamb along the wall and `across` mm along its left normal there. */
+export function framePoint(f: OpeningFrame, along: number, across: number): Vec2 {
+  if (f.arc) return arcPoint(f.arc, (f.s0! + along) / f.arc.length, across)
+  return add(add(f.start, scale(f.dir, along)), scale(f.normal, across))
+}
+
+/** Points along the wall from a0 to a1 at a fixed offset `across` (2 for straight walls, more on arcs). */
+export function frameRun(f: OpeningFrame, a0: number, a1: number, across: number): Vec2[] {
+  const n = f.arc ? Math.max(1, Math.min(32, Math.ceil(Math.abs(a1 - a0) / 100))) : 1
+  const out: Vec2[] = []
+  for (let k = 0; k <= n; k++) out.push(framePoint(f, a0 + ((a1 - a0) * k) / n, across))
+  return out
 }
 
 /** Geometry of an opening placed on its wall (null if the wall is gone). */
@@ -27,6 +45,30 @@ export function openingFrame(g: WallGraph, o: Opening): OpeningFrame | null {
   const a = g.nodes[w.a]
   const b = g.nodes[w.b]
   if (!a || !b) return null
+  const ht = w.thickness / 2
+  const arc = wallArc(g, w)
+  if (arc) {
+    const L = arc.length
+    const offset = clampOffset(o.offset, o.width, L)
+    const hw = o.width / 2
+    const s0 = offset - hw
+    const dir = arcTangent(arc, offset / L)
+    const f: OpeningFrame = {
+      center: arcPoint(arc, offset / L),
+      dir,
+      normal: perp(dir),
+      width: o.width,
+      thickness: w.thickness,
+      start: arcPoint(arc, s0 / L),
+      end: arcPoint(arc, (offset + hw) / L),
+      rect: [],
+      wallLength: L,
+      arc,
+      s0,
+    }
+    f.rect = [...frameRun(f, 0, o.width, ht), ...frameRun(f, o.width, 0, -ht)]
+    return f
+  }
   const L = dist(a, b)
   if (L < 1) return null
   const dir = norm(sub(b, a))
@@ -36,7 +78,6 @@ export function openingFrame(g: WallGraph, o: Opening): OpeningFrame | null {
   const hw = o.width / 2
   const start = add(center, scale(dir, -hw))
   const end = add(center, scale(dir, hw))
-  const ht = w.thickness / 2
   const rect = [
     add(start, scale(normal, ht)),
     add(end, scale(normal, ht)),
@@ -53,14 +94,17 @@ export function clampOffset(offset: number, width: number, wallLength: number): 
   return Math.min(wallLength - hw, Math.max(hw, offset))
 }
 
-/** Distance along wall (from node a) of the projection of p onto the wall axis, clamped so an
- *  opening of `width` stays on the wall. Used by placement tools and by dragging (slide along wall). */
+/** Distance along wall (from node a; arc length on a curved wall) of the projection of p onto the
+ *  wall axis, clamped so an opening of `width` stays on the wall. Used by placement tools and by
+ *  dragging (slide along wall). */
 export function offsetAlongWall(g: WallGraph, wallId: string, p: Vec2, width: number): number | null {
   const w = g.walls[wallId]
   if (!w) return null
   const a = g.nodes[w.a]
   const b = g.nodes[w.b]
   if (!a || !b) return null
+  const arc = wallArc(g, w)
+  if (arc) return clampOffset(arcClosest(arc, p).along, width, arc.length)
   const L = dist(a, b)
   if (L < 1) return null
   const dir = norm(sub(b, a))
@@ -71,6 +115,12 @@ export function offsetAlongWall(g: WallGraph, wallId: string, p: Vec2, width: nu
 /** Which side of the wall (a->b) point p lies on: +1 left (perp side), -1 right. */
 export function sideOfWall(g: WallGraph, wallId: string, p: Vec2): 1 | -1 {
   const w = g.walls[wallId]
+  const arc = wallArc(g, w)
+  if (arc) {
+    // the left side of travel is towards the centre when the arc turns with positive sweep
+    const r = Math.hypot(p.x - arc.center.x, p.y - arc.center.y)
+    return (arc.radius - r) * Math.sign(arc.sweep) >= 0 ? 1 : -1
+  }
   const a = g.nodes[w.a]
   const b = g.nodes[w.b]
   const n = perp(sub(b, a))
@@ -116,9 +166,14 @@ export function openingSymbol(g: WallGraph, o: Opening): OpeningSymbol | null {
   return doorSymbol(f, o)
 }
 
-/** Point at `along` mm from the start jamb along the wall and `across` mm along the left normal. */
-function at(f: OpeningFrame, along: number, across: number): Vec2 {
-  return add(add(f.start, scale(f.dir, along)), scale(f.normal, across))
+const at = framePoint
+
+/** Line(s) along the wall from a0 to a1 at offset `across` (one chord per sample step on an arc). */
+function run(f: OpeningFrame, a0: number, a1: number, across: number): SymbolLine[] {
+  const p = frameRun(f, a0, a1, across)
+  const out: SymbolLine[] = []
+  for (let i = 0; i + 1 < p.length; i++) out.push({ a: p[i], b: p[i + 1] })
+  return out
 }
 
 function seg(a: Vec2, b: Vec2): SymbolLine {
@@ -156,14 +211,18 @@ function doorSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   const hd = o.hinge === 'start' ? 1 : -1
   /** Swing leaf of length `len` hinged at along-position `a0`, closing towards direction `d`. */
   const swing = (a0: number, d: number, len: number, glazed = false) => {
+    // the leaf closes onto the chord from the hinge to the free jamb (the wall itself on a straight wall)
     const hinge = at(f, a0, 0)
-    const tip = add(hinge, scale(f.normal, s * len))
+    const free = at(f, a0 + d * len, 0)
+    const L = dist(hinge, free)
+    const u = scale(sub(free, hinge), 1 / L)
+    const tip = add(hinge, scale(perp(u), d * s * L))
     lines.push(seg(hinge, tip))
     if (glazed) {
-      const off = scale(f.dir, d * LEAF)
+      const off = scale(u, LEAF)
       lines.push(seg(add(hinge, off), add(tip, off)), seg(tip, add(tip, off)))
     }
-    arcs.push(quarter(hinge, tip, at(f, a0 + d * len, 0)))
+    arcs.push(quarter(hinge, tip, free))
   }
   switch (style) {
     case 'single':
@@ -172,7 +231,7 @@ function doorSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
     case 'balcony':
       swing(h0, hd, w, true)
       // glazing line of the fixed frame across the opening
-      lines.push(seg(at(f, 0, 0), at(f, w, 0)))
+      lines.push(...run(f, 0, w, 0))
       break
     case 'double':
       swing(0, 1, w / 2)
@@ -234,22 +293,22 @@ function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
     seg(at(f, 0, fi), at(f, -splay, inner)),
     seg(at(f, w, fi), at(f, w + splay, inner)),
     // frame and glazing
-    seg(at(f, 0, fi), at(f, w, fi)),
-    seg(at(f, 0, fe), at(f, w, fe)),
-    seg(at(f, 0, (fi + fe) / 2), at(f, w, (fi + fe) / 2)),
+    ...run(f, 0, w, fi),
+    ...run(f, 0, w, fe),
+    ...run(f, 0, w, (fi + fe) / 2),
     // outside face (drip)
-    seg(at(f, 0, outer), at(f, w, outer)),
+    ...run(f, 0, w, outer),
   ]
   const sd = o.sillDepth ?? 0
   if (sd > 0) {
     const over = 40 // the board runs a little past the reveals
     const a0 = -splay - over
     const a1 = w + splay + over
-    lines.push(seg(at(f, a0, inner), at(f, a0, inner + s * sd)), seg(at(f, a0, inner + s * sd), at(f, a1, inner + s * sd)))
-    lines.push(seg(at(f, a1, inner + s * sd), at(f, a1, inner)), seg(at(f, a0, inner), at(f, -splay, inner)), seg(at(f, w + splay, inner), at(f, a1, inner)))
+    lines.push(seg(at(f, a0, inner), at(f, a0, inner + s * sd)), ...run(f, a0, a1, inner + s * sd))
+    lines.push(seg(at(f, a1, inner + s * sd), at(f, a1, inner)), ...run(f, a0, -splay, inner), ...run(f, w + splay, a1, inner))
   }
-  lines.push(seg(at(f, -splay, inner), at(f, w + splay, inner)))
-  const cut = [at(f, 0, outer), at(f, w, outer), at(f, w, fi), at(f, w + splay, inner), at(f, -splay, inner), at(f, 0, fi)]
+  lines.push(...run(f, -splay, w + splay, inner))
+  const cut = [...frameRun(f, 0, w, outer), at(f, w, fi), ...frameRun(f, w + splay, -splay, inner), at(f, 0, fi)]
   return { kind: o.kind, cut, lines, arcs: [] }
 }
 
@@ -259,17 +318,17 @@ function nicheSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   const s = o.side
   const back = s * (ht - nicheDepth(o, f.thickness))
   const face = s * ht
-  const lines = [seg(at(f, 0, face), at(f, 0, back)), seg(at(f, 0, back), at(f, w, back)), seg(at(f, w, back), at(f, w, face))]
-  return { kind: o.kind, cut: [at(f, 0, face), at(f, w, face), at(f, w, back), at(f, 0, back)], lines, arcs: [] }
+  const lines = [seg(at(f, 0, face), at(f, 0, back)), ...run(f, 0, w, back), seg(at(f, w, back), at(f, w, face))]
+  return { kind: o.kind, cut: [...frameRun(f, 0, w, face), ...frameRun(f, w, 0, back)], lines, arcs: [] }
 }
 
 /** Corner points of an opening where it meets the wall faces (only the niche's own face for a niche). */
 export function openingFaceCorners(g: WallGraph, o: Opening): Vec2[] {
   const f = openingFrame(g, o)
   if (!f) return []
-  if (o.kind !== 'niche') return f.rect
-  const ht = (f.thickness / 2) * o.side
-  return [add(f.start, scale(f.normal, ht)), add(f.end, scale(f.normal, ht))]
+  const ht = f.thickness / 2
+  if (o.kind !== 'niche') return [at(f, 0, ht), at(f, f.width, ht), at(f, f.width, -ht), at(f, 0, -ht)]
+  return [at(f, 0, ht * o.side), at(f, f.width, ht * o.side)]
 }
 
 /** Does [offset-width/2, offset+width/2] overlap another opening on the wall? */

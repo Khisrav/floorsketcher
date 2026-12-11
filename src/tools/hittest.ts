@@ -4,6 +4,7 @@ import { LAYER_OF } from '../model/types'
 import { closestOnSegment, dist, rad, rotate, sub } from '../geometry/vec'
 import { pointInPolygon } from '../geometry/polygon'
 import { hitWallOutline } from '../geometry/walls'
+import { pathClosest, wallPath } from '../geometry/arc'
 import { openingFrame } from '../model/openings'
 import { dimensionGeometry } from '../model/dimensions'
 import { visibleAutoAnnotations } from '../model/autodims'
@@ -69,7 +70,7 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
       const a = doc.nodes[w.a]
       const b = doc.nodes[w.b]
       if (!a || !b) continue
-      const d = dist(closestOnSegment(p, a, b).point, p) - w.thickness / 2
+      const d = (w.sagitta !== undefined ? pathClosest(wallPath(a, b, w.sagitta), p).dist : dist(closestOnSegment(p, a, b).point, p)) - w.thickness / 2
       if (d <= bd) {
         bd = d
         best = w.id
@@ -172,8 +173,8 @@ export function queryRect(doc: DocumentStore, a: Vec2, b: Vec2, mode: 'window' |
       const na = doc.nodes[w.a]
       const nb = doc.nodes[w.b]
       if (!na || !nb) continue
-      // quick reject on the centre line expanded by thickness
-      const h = w.thickness
+      // quick reject on the centre line expanded by thickness (and by the bulge of a curved wall)
+      const h = w.thickness + Math.abs(w.sagitta ?? 0)
       if (Math.max(na.x, nb.x) + h < r.minX || Math.min(na.x, nb.x) - h > r.maxX) continue
       if (Math.max(na.y, nb.y) + h < r.minY || Math.min(na.y, nb.y) - h > r.maxY) continue
       test({ kind: 'walls', id })

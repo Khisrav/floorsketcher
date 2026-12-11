@@ -20,6 +20,7 @@ import {
 } from '../model/edit'
 import { boundsCenter, rotation, translation, type Bounds } from '../model/transform'
 import { formatLength } from '../model/units'
+import { makeArc, maxSagitta, pathPoint, sagittaToward, wallPath } from '../geometry/arc'
 
 /** Commit an edit after re-joining any walls it made touch or cross (keeps rooms detectable). */
 function commitEdit(tx: Tx, doc: DocumentStore) {
@@ -34,6 +35,8 @@ function commitEdit(tx: Tx, doc: DocumentStore) {
 export type Handle =
   | { kind: 'node'; nodeId: Id; at: Vec2 }
   | { kind: 'wallMid'; wallId: Id; at: Vec2 }
+  /** Round knob beside the middle of a single selected wall: drag to bend it (stem = the wall's middle). */
+  | { kind: 'wallBend'; wallId: Id; at: Vec2; stem: Vec2 }
   | { kind: 'rotate'; at: Vec2; center: Vec2; stem: Vec2 }
 
 export interface HandleSet {
@@ -46,10 +49,11 @@ const MAX_NODE_HANDLES = 64
 export const HANDLE_PX = 8
 const HANDLE_HIT_PX = 8
 const ROTATE_OFFSET_PX = 28
+const BEND_OFFSET_PX = 24
 const DRAG_THRESHOLD_PX = 3
 
 /** Current drag mode of the select tool (reactive; HandlesLayer hides handles while dragging). */
-export const selectDragMode = shallowRef<null | 'move' | 'node' | 'parallel' | 'rotate' | 'box'>(null)
+export const selectDragMode = shallowRef<null | 'move' | 'node' | 'parallel' | 'bend' | 'rotate' | 'box'>(null)
 
 export function computeHandles(doc: DocumentStore, items: SelRef[], view: ViewStore): HandleSet {
   const handles: Handle[] = []
@@ -83,8 +87,16 @@ export function computeHandles(doc: DocumentStore, items: SelRef[], view: ViewSt
       const w = doc.walls[items[0].id]
       const a = w && doc.nodes[w.a]
       const b = w && doc.nodes[w.b]
-      if (a && b && dist(a, b) * view.zoom > HANDLE_PX * 4)
-        handles.push({ kind: 'wallMid', wallId: w.id, at: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } })
+      // at the middle of the arc for a curved wall (drag = offset, Alt+drag = bend)
+      if (a && b && dist(a, b) * view.zoom > HANDLE_PX * 4) {
+        const path = wallPath(a, b, w.sagitta)
+        const mid = pathPoint(path, 0.5)
+        handles.push({ kind: 'wallMid', wallId: w.id, at: mid })
+        // the bend knob sits on the lower / right side of the middle, clear of the rotate handle above
+        let n = perp(norm(sub(b, a)))
+        if (n.y < 0 || (Math.abs(n.y) < 1e-9 && n.x < 0)) n = scale(n, -1)
+        handles.push({ kind: 'wallBend', wallId: w.id, at: add(mid, scale(n, view.px(BEND_OFFSET_PX + w.thickness * view.zoom / 2))), stem: mid })
+      }
     }
   }
   let bounds: Bounds | null = null
@@ -104,7 +116,7 @@ function hitHandle(set: HandleSet, screen: Vec2, view: ViewStore): Handle | null
   let best: Handle | null = null
   let bd = HANDLE_HIT_PX
   // later handles win ties: order is node, wallMid, rotate; prefer rotate > node > mid on overlap
-  const prio = (h: Handle) => (h.kind === 'rotate' ? 0 : h.kind === 'node' ? 0.5 : 1)
+  const prio = (h: Handle) => (h.kind === 'rotate' || h.kind === 'wallBend' ? 0 : h.kind === 'node' ? 0.5 : 1)
   for (const h of set.handles) {
     const s = view.toScreen(h.at)
     const d = Math.hypot(s.x - screen.x, s.y - screen.y) + prio(h)
@@ -125,6 +137,7 @@ type Pending = {
   hit: SelRef | null
   handle: Handle | null
   shift: boolean
+  alt: boolean
   wasSelected: boolean
   background: boolean
 }
@@ -167,13 +180,14 @@ type ParallelDrag = {
   excludeNodes: Set<Id>
   excludeWalls: Set<Id>
 }
+type BendDrag = { mode: 'bend'; tx: Tx; wallId: Id; A: Vec2; B: Vec2; sagitta: number; grab: Vec2 }
 type RotateDrag = { mode: 'rotate'; tx: Tx; targets: TransformTargets; center: Vec2; startAngle: number; angle: number }
 type Done = { mode: 'done' }
-type State = Pending | BoxDrag | MoveDrag | NodeDrag | ParallelDrag | RotateDrag | Done | null
+type State = Pending | BoxDrag | MoveDrag | NodeDrag | ParallelDrag | BendDrag | RotateDrag | Done | null
 
 const sameRef = (a: SelRef | null, b: SelRef | null) => (a && b ? a.kind === b.kind && a.id === b.id : a === b)
 
-const HINT = 'Click to select · Shift+click to add · drag empty space to box-select · drag to move · [ ] rotate · Shift+H/V mirror'
+const HINT = 'Click to select · Shift+click to add · drag empty space to box-select · drag to move · [ ] rotate · Shift+H/V mirror · drag a wall\'s round knob to bend it'
 
 export const selectTool: ToolDef = {
   id: 'select',
@@ -346,6 +360,62 @@ export const selectTool: ToolDef = {
       setMode('parallel')
       setHover(null)
       tools.hint = 'Drag to offset the wall · type a distance + Enter · Esc to cancel'
+    }
+
+    /** Bend from the knob (or Alt+drag of the middle handle): the wall's middle follows the cursor. */
+    function startBend(h: Extract<Handle, { kind: 'wallMid' | 'wallBend' }>) {
+      const w = doc.walls[h.wallId]
+      const A = w && doc.nodes[w.a]
+      const B = w && doc.nodes[w.b]
+      if (!A || !B) return
+      const mid = h.kind === 'wallBend' ? h.stem : h.at
+      state = {
+        mode: 'bend',
+        tx: doc.begin('Bend wall'),
+        wallId: w.id,
+        A: { x: A.x, y: A.y },
+        B: { x: B.x, y: B.y },
+        sagitta: w.sagitta ?? 0,
+        grab: sub(h.at, mid),
+      }
+      setMode('bend')
+      setHover(null)
+      tools.hint = 'Drag to bend the wall · back to the chord = straight · type the curve height + Enter · Esc to cancel'
+    }
+
+    /** Set the bend of the dragged wall (0 = straight) and show its curve height and radius. */
+    function applyBend(s: BendDrag, sag: number) {
+      s.tx.rollback()
+      const cap = maxSagitta(s.A, s.B)
+      sag = Math.max(-cap, Math.min(cap, sag))
+      s.sagitta = sag
+      const w = doc.walls[s.wallId]
+      if (!w) return
+      const next = { ...w }
+      if (Math.abs(sag) < 1) delete next.sagitta
+      else next.sagitta = sag
+      s.tx.set('walls', s.wallId, next)
+    }
+
+    function updateBend(s: BendDrag, cur: Vec2) {
+      let sag = sagittaToward(s.A, s.B, sub(cur, s.grab))
+      // snap back to straight near the chord, else to whole 10 mm
+      sag = Math.abs(sag) < view.px(8) ? 0 : Math.round(sag / 10) * 10
+      applyBend(s, sag)
+      const mid = { x: (s.A.x + s.B.x) / 2, y: (s.A.y + s.B.y) / 2 }
+      const arc = makeArc(s.A, s.B, s.sagitta)
+      const top = arc ? pathPoint(wallPath(s.A, s.B, s.sagitta), 0.5) : mid
+      tools.setOverlay({
+        lines: [{ a: mid, b: top, kind: 'measure' }, { a: s.A, b: s.B, kind: 'guide' }],
+        labels: [
+          {
+            at: top,
+            text: tools.input ? `${tools.input}▌` : arc ? `${fmt(Math.abs(s.sagitta))} · R ${fmt(arc.radius)} · L ${fmt(arc.length)}` : 'straight',
+            dy: -18,
+            kind: tools.input ? 'input' : 'accent',
+          },
+        ],
+      })
     }
 
     function startRotate(h: Extract<Handle, { kind: 'rotate' }>, grab: Vec2) {
@@ -569,8 +639,8 @@ export const selectTool: ToolDef = {
         } else if (s.mode === 'node') {
           dropNode(s.tx, doc, s.nodeId, s.snap)
           commitEdit(s.tx, doc)
-        } else if (s.mode === 'parallel' || s.mode === 'rotate') commitEdit(s.tx, doc)
-      } else if (s.mode === 'move' || s.mode === 'node' || s.mode === 'parallel' || s.mode === 'rotate') s.tx.cancel()
+        } else if (s.mode === 'parallel' || s.mode === 'bend' || s.mode === 'rotate') commitEdit(s.tx, doc)
+      } else if (s.mode === 'move' || s.mode === 'node' || s.mode === 'parallel' || s.mode === 'bend' || s.mode === 'rotate') s.tx.cancel()
       reset()
     }
 
@@ -585,7 +655,7 @@ export const selectTool: ToolDef = {
       () => tools.input,
       () => {
         const m = state?.mode
-        if (lastPointer && (m === 'move' || m === 'node' || m === 'parallel' || m === 'rotate')) onMove(lastPointer)
+        if (lastPointer && (m === 'move' || m === 'node' || m === 'parallel' || m === 'bend' || m === 'rotate')) onMove(lastPointer)
       },
     )
 
@@ -598,7 +668,7 @@ export const selectTool: ToolDef = {
         const h = hitHandle(hs, e.screen, view)
         if (h) {
           setHover(null)
-          cursor.value = h.kind === 'rotate' ? 'grab' : h.kind === 'wallMid' ? 'move' : 'crosshair'
+          cursor.value = h.kind === 'rotate' || h.kind === 'wallBend' ? 'grab' : h.kind === 'wallMid' ? 'move' : 'crosshair'
           return
         }
         const hit = ctx.hitTest(e.world)
@@ -612,7 +682,10 @@ export const selectTool: ToolDef = {
           if (moved < DRAG_THRESHOLD_PX) return
           if (s.handle) {
             if (s.handle.kind === 'node') startNode(s.handle)
-            else if (s.handle.kind === 'wallMid') startParallel(s.handle, s.start)
+            else if (s.handle.kind === 'wallMid') {
+              if (s.alt) startBend(s.handle)
+              else startParallel(s.handle, s.start)
+            } else if (s.handle.kind === 'wallBend') startBend(s.handle)
             else startRotate(s.handle, s.start)
           } else if (s.background) startBox(s)
           else if (!sel.has(s.hit!) || !startMove(s)) {
@@ -637,6 +710,9 @@ export const selectTool: ToolDef = {
           return
         case 'parallel':
           updateParallel(s, e.world)
+          return
+        case 'bend':
+          updateBend(s, e.world)
           return
         case 'rotate':
           updateRotate(s, e.world, e.shift)
@@ -682,6 +758,7 @@ export const selectTool: ToolDef = {
           hit,
           handle,
           shift: e.shift,
+          alt: e.alt,
           wasSelected,
           background: !handle && background,
         }
@@ -717,7 +794,7 @@ export const selectTool: ToolDef = {
         finish(true)
       },
       acceptsNumeric() {
-        return !!state && (state.mode === 'move' || state.mode === 'node' || state.mode === 'parallel' || state.mode === 'rotate')
+        return !!state && (state.mode === 'move' || state.mode === 'node' || state.mode === 'parallel' || state.mode === 'bend' || state.mode === 'rotate')
       },
       onNumericInput(mm: number, raw: string) {
         const s = state
@@ -757,6 +834,10 @@ export const selectTool: ToolDef = {
         } else if (s.mode === 'parallel') {
           s.tx.rollback()
           applyParallel(s, (s.offset < 0 ? -1 : 1) * Math.abs(mm))
+          commitEdit(s.tx, doc)
+        } else if (s.mode === 'bend') {
+          // typed curve height, on the side the wall is being bent to
+          applyBend(s, (s.sagitta < 0 ? -1 : 1) * Math.abs(mm))
           commitEdit(s.tx, doc)
         } else if (s.mode === 'rotate') {
           const v = parseFloat(raw.replace(',', '.'))

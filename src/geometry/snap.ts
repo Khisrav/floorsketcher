@@ -1,6 +1,7 @@
 import type { Id, Vec2 } from '../model/types'
 import type { WallGraph } from './walls'
 import { closestOnSegment, segmentIntersect } from './vec'
+import { intersectPaths, pathBounds, pathClosest, pathPoint, wallPath, type Path } from './arc'
 
 export type SnapKind =
   | 'none'
@@ -72,6 +73,8 @@ interface NearWall {
   c: Vec2
   t: number
   d: number
+  /** Centre line; `path.arc` is set for a curved wall (L is then the arc length). */
+  path: Path
 }
 
 /** Unit direction of the allowed ray (multiple of stepDeg) closest to the direction from -> to. */
@@ -178,6 +181,17 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     const A = g.nodes[w.a]
     const B = g.nodes[w.b]
     if (!A || !B) continue
+    if (w.sagitta !== undefined) {
+      const path = wallPath(A, B, w.sagitta)
+      if (path.arc) {
+        const bb = pathBounds(path)
+        if (pos.x < bb.minX - tol || pos.x > bb.maxX + tol || pos.y < bb.minY - tol || pos.y > bb.maxY + tol) continue
+        const c = pathClosest(path, pos)
+        if (c.dist > tol) continue
+        near.push({ id, A, B, L: path.length, c: c.point, t: c.t, d: c.dist, path })
+        continue
+      }
+    }
     if (pos.x < Math.min(A.x, B.x) - tol || pos.x > Math.max(A.x, B.x) + tol) continue
     if (pos.y < Math.min(A.y, B.y) - tol || pos.y > Math.max(A.y, B.y) + tol) continue
     const L = Math.hypot(B.x - A.x, B.y - A.y)
@@ -185,7 +199,7 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     const c = closestOnSegment(pos, A, B)
     const d = Math.hypot(c.point.x - pos.x, c.point.y - pos.y)
     if (d > tol) continue
-    near.push({ id, A, B, L, c: c.point, t: c.t, d })
+    near.push({ id, A, B, L, c: c.point, t: c.t, d, path: { a: A, b: B, arc: null, length: L } })
   }
   if (near.length === 0) return null
 
@@ -199,12 +213,17 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
       for (let j = i + 1; j < m; j++) {
         const w1 = near[i]!
         const w2 = near[j]!
-        const si = segmentIntersect(w1.A, w1.B, w2.A, w2.B)
-        if (!si) continue
-        const d = Math.hypot(si.point.x - pos.x, si.point.y - pos.y)
-        if (d <= bestD) {
-          bestD = d
-          best = { point: si.point, kind: 'intersection', wallId: w1.id, along: si.t * w1.L, guide: guideTo(si.point) }
+        const xs = w1.path.arc || w2.path.arc ? intersectPaths(w1.path, w2.path) : []
+        if (!w1.path.arc && !w2.path.arc) {
+          const si = segmentIntersect(w1.A, w1.B, w2.A, w2.B)
+          if (si) xs.push({ point: si.point, t: si.t, u: si.u })
+        }
+        for (const si of xs) {
+          const d = Math.hypot(si.point.x - pos.x, si.point.y - pos.y)
+          if (d <= bestD) {
+            bestD = d
+            best = { point: si.point, kind: 'intersection', wallId: w1.id, along: si.t * w1.L, guide: guideTo(si.point) }
+          }
         }
       }
     }
@@ -215,8 +234,10 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     let best: SnapResult | null = null
     let bestD = tol
     for (const w of near) {
-      const mx = (w.A.x + w.B.x) / 2
-      const my = (w.A.y + w.B.y) / 2
+      // the middle of the arc for a curved wall
+      const m = w.path.arc ? pathPoint(w.path, 0.5) : { x: (w.A.x + w.B.x) / 2, y: (w.A.y + w.B.y) / 2 }
+      const mx = m.x
+      const my = m.y
       const d = Math.hypot(mx - pos.x, my - pos.y)
       if (d <= bestD) {
         bestD = d
@@ -230,6 +251,17 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     let best: SnapResult | null = null
     let bestD = tol
     for (const w of near) {
+      if (w.path.arc) {
+        // foot of the perpendicular on an arc: the radial projection of `from`
+        const c = pathClosest(w.path, from)
+        if (c.t <= 0 || c.t >= 1 || c.dist < 1e-6) continue
+        const d = Math.hypot(c.point.x - pos.x, c.point.y - pos.y)
+        if (d <= bestD) {
+          bestD = d
+          best = { point: c.point, kind: 'perpendicular', wallId: w.id, along: c.along, guide: { a: { x: from.x, y: from.y }, b: { x: c.point.x, y: c.point.y } } }
+        }
+        continue
+      }
       const ux = (w.B.x - w.A.x) / w.L
       const uy = (w.B.y - w.A.y) / w.L
       const s = (from.x - w.A.x) * ux + (from.y - w.A.y) * uy
@@ -251,7 +283,16 @@ function objectSnap(input: SnapInput, pos: Vec2, from: Vec2 | null, ray: Vec2 | 
     for (const w of near) {
       let pt = w.c
       let t = w.t
-      if (from && ray) {
+      if (from && ray && w.path.arc) {
+        // where the ray's line crosses the arc (nearest to the cursor), else the closest point
+        const far = 1e7
+        const xs = intersectPaths(wallPath({ x: from.x - ray.x * far, y: from.y - ray.y * far }, { x: from.x + ray.x * far, y: from.y + ray.y * far }), w.path)
+        let bx: { point: Vec2; u: number } | null = null
+        for (const x of xs) if (!bx || Math.hypot(x.point.x - pos.x, x.point.y - pos.y) < Math.hypot(bx.point.x - pos.x, bx.point.y - pos.y)) bx = x
+        if (!bx) continue
+        pt = bx.point
+        t = bx.u
+      } else if (from && ray) {
         // Intersection of the ray's line with the wall centre line (fallback: closest point).
         const ex = w.B.x - w.A.x
         const ey = w.B.y - w.A.y
@@ -354,9 +395,8 @@ function wallThrough(input: SnapInput, pt: Vec2): { wallId?: Id; along?: number 
     const A = g.nodes[w.a]
     const B = g.nodes[w.b]
     if (!A || !B) continue
-    const c = closestOnSegment(pt, A, B)
-    if (Math.hypot(c.point.x - pt.x, c.point.y - pt.y) < 0.01 && c.t > 0 && c.t < 1)
-      return { wallId: id, along: c.t * Math.hypot(B.x - A.x, B.y - A.y) }
+    const c = pathClosest(wallPath(A, B, w.sagitta), pt)
+    if (c.dist < 0.01 && c.t > 0 && c.t < 1) return { wallId: id, along: c.along }
   }
   return {}
 }
@@ -376,6 +416,21 @@ function trackLineOnWall(input: SnapInput, p: Vec2, axis: 'v' | 'h', c: number):
     const A = g.nodes[w.a]
     const B = g.nodes[w.b]
     if (!A || !B) continue
+    if (w.sagitta !== undefined) {
+      const path = wallPath(A, B, w.sagitta)
+      if (path.arc) {
+        const bb = pathBounds(path)
+        const line = axis === 'v' ? wallPath({ x: c, y: bb.minY - 1 }, { x: c, y: bb.maxY + 1 }) : wallPath({ x: bb.minX - 1, y: c }, { x: bb.maxX + 1, y: c })
+        for (const x of intersectPaths(line, path)) {
+          const d = Math.hypot(x.point.x - p.x, x.point.y - p.y)
+          if (d <= bestD) {
+            bestD = d
+            best = { point: x.point, wallId: id, along: x.u * path.length }
+          }
+        }
+        continue
+      }
+    }
     const a0 = axis === 'v' ? A.x : A.y
     const b0 = axis === 'v' ? B.x : B.y
     if (Math.abs(b0 - a0) < 1e-9) continue // parallel to the tracking line

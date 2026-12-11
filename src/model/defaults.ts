@@ -106,11 +106,12 @@ export const AUTO_DIM_LAYERS: { id: keyof AutoDimLayers; label: string }[] = [
   { id: 'openings', label: 'Door & window heights' },
   { id: 'heights', label: 'Ceiling heights' },
   { id: 'thickness', label: 'Wall thickness' },
+  { id: 'arcs', label: 'Curved walls (radius, length)' },
   { id: 'furniture', label: 'Furniture sizes' },
 ]
 
 export function defaultAutoDimLayers(): AutoDimLayers {
-  return { overall: true, exterior: true, interior: true, openings: true, heights: true, thickness: true, furniture: true }
+  return { overall: true, exterior: true, interior: true, openings: true, heights: true, thickness: true, furniture: true, arcs: true }
 }
 
 export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {

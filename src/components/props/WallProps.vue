@@ -3,8 +3,10 @@ import { computed } from 'vue'
 import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { add, angle, deg, dist, fromAngle, rad } from '../../geometry/vec'
+import { formatLength } from '../../model/units'
 import type { WallStatus, WallType } from '../../model/types'
 import { WALL_STATUSES } from '../../model/defaults'
+import { makeArc, maxSagitta } from '../../geometry/arc'
 
 const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
@@ -46,6 +48,24 @@ function setThickness(t: number) {
 function setType(t: WallType) {
   doc.transact('Set wall type', (tx) => tx.patch('walls', props.id, { type: t }))
 }
+const arc = computed(() => (wall.value && a.value && b.value ? makeArc(a.value, b.value, wall.value.sagitta) : null))
+/** Curve height (mm, 0 = straight) of the wall's arc, keeping the side it bows to. */
+function setSagitta(v: number) {
+  if (!a.value || !b.value || !wall.value) return
+  const side = (wall.value.sagitta ?? 0) < 0 ? -1 : 1
+  const s = Math.min(Math.abs(v), maxSagitta(a.value, b.value))
+  doc.transact('Bend wall', (tx) => tx.patch('walls', props.id, { sagitta: s < 1 ? undefined : side * s }))
+}
+/** Radius of the (shorter) arc through both ends: R >= half the chord. */
+function setRadius(r: number) {
+  const c = length.value
+  if (r < c / 2) r = c / 2
+  setSagitta(r - Math.sqrt(Math.max(0, r * r - (c * c) / 4)))
+}
+function flipCurve() {
+  if (!wall.value?.sagitta) return
+  doc.transact('Flip wall curve', (tx) => tx.patch('walls', props.id, { sagitta: -wall.value!.sagitta! }))
+}
 function setStatus(st: WallStatus) {
   doc.transact('Set wall status', (tx) => tx.patch('walls', props.id, { status: st === 'existing' ? undefined : st }))
 }
@@ -71,10 +91,25 @@ function setHeight(h: number | undefined) {
         <option v-for="st in WALL_STATUSES" :key="st.id" :value="st.id">{{ st.label }}</option>
       </select>
     </div>
-    <div class="field">
-      <span class="field-label">Length</span>
+    <div class="field" :title="arc ? 'Straight distance between the ends' : ''">
+      <span class="field-label">{{ arc ? 'Chord' : 'Length' }}</span>
       <NumberField :model-value="length" :units="units" :min="1" @update:model-value="setLength" />
     </div>
+    <div class="field" title="How far the middle of the wall bows out from the straight line (0 = straight). Or hold Alt and drag the middle handle.">
+      <span class="field-label">Curve</span>
+      <NumberField :model-value="Math.abs(wall.sagitta ?? 0)" :units="units" :min="0" :max="length / 2" @update:model-value="setSagitta" />
+      <button v-if="arc" class="btn px-1.5 text-[12px]" title="Bow to the other side" @click="flipCurve">Flip</button>
+    </div>
+    <template v-if="arc">
+      <div class="field">
+        <span class="field-label">Radius</span>
+        <NumberField :model-value="arc.radius" :units="units" :min="length / 2" @update:model-value="setRadius" />
+      </div>
+      <div class="field">
+        <span class="field-label">Arc length</span>
+        <span class="tabular-nums">{{ formatLength(arc.length, units, true) }}</span>
+      </div>
+    </template>
     <div class="field">
       <span class="field-label">Thickness</span>
       <NumberField :model-value="wall.thickness" :units="units" :min="10" @update:model-value="setThickness" />

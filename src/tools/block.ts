@@ -3,6 +3,7 @@ import type { Block, Vec2 } from '../model/types'
 import { BLOCK_DEFAULTS } from '../model/defaults'
 import { blockCorners } from '../model/blocks'
 import { newId } from '../model/ids'
+import { pathOfWall, pathTangent } from '../geometry/arc'
 import { hitWallSegment } from '../geometry/walls'
 
 const WALL_SNAP = 600
@@ -29,11 +30,11 @@ export const blockTool: ToolDef = {
         const hit = hitWallSegment(ctx.doc.graph, world, WALL_SNAP)
         if (hit) {
           const w = ctx.doc.walls[hit.wallId]!
-          const A = ctx.doc.nodes[w.a]!
-          const B = ctx.doc.nodes[w.b]!
-          const L = Math.hypot(B.x - A.x, B.y - A.y)
-          const ux = (B.x - A.x) / L
-          const uy = (B.y - A.y) / L
+          // against the wall's tangent at the hit (its direction on a straight wall)
+          const path = pathOfWall(ctx.doc.graph, w)!
+          const tan = pathTangent(path, hit.along / path.length)
+          const ux = tan.x
+          const uy = tan.y
           let nx = -uy
           let ny = ux
           if ((world.x - hit.point.x) * nx + (world.y - hit.point.y) * ny < 0) {

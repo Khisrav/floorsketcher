@@ -4,15 +4,27 @@ import type { Id, Opening, Vec2, Wall, WallNode, WallType } from './types'
 import { newId } from './ids'
 import { closestOnSegment, dist, eq } from '../geometry/vec'
 import { findCrossings, type WallGraph } from '../geometry/walls'
+import { arcClosest, subArcSagitta, wallArc } from '../geometry/arc'
 
 export type PointRef = { point: Vec2; nodeId?: Id; wallId?: Id }
 
 const MERGE_TOL = 0.5 // mm
 
+/** Centre-line length of a wall (arc length for a curved wall). */
 export function wallLength(g: WallGraph, w: Wall): number {
+  const arc = wallArc(g, w)
+  if (arc) return arc.length
   const a = g.nodes[w.a]
   const b = g.nodes[w.b]
   return a && b ? dist(a, b) : 0
+}
+
+/** Same shape key for two walls between the same nodes (a straight and a curved wall may coexist). */
+export function wallShapeKey(w: Wall): string {
+  const s = Math.round((w.a < w.b ? 1 : -1) * (w.sagitta ?? 0))
+  const lo = w.a < w.b ? w.a : w.b
+  const hi = w.a < w.b ? w.b : w.a
+  return `${lo}|${hi}|${Math.abs(s) < 1 ? 0 : s}`
 }
 
 export function wallsAtNode(g: WallGraph, nodeId: Id): Wall[] {
@@ -40,13 +52,21 @@ export function splitWall(tx: Tx, g: WallGraph, wallId: Id, p: Vec2, openings: R
   const w = g.walls[wallId]
   const a = g.nodes[w.a]
   const b = g.nodes[w.b]
-  const { point } = closestOnSegment(p, a, b)
+  const arc = wallArc(g, w)
+  const c = arc ? arcClosest(arc, p) : null
+  const point = c ? c.point : closestOnSegment(p, a, b).point
   if (eq(point, a, MERGE_TOL)) return w.a
   if (eq(point, b, MERGE_TOL)) return w.b
   const n = addNode(tx, point)
-  const splitAt = dist(a, point)
+  const splitAt = c ? c.along : dist(a, point)
   const w2: Wall = { ...w, id: newId('w'), a: n, b: w.b }
-  tx.set('walls', wallId, { ...w, b: n })
+  const w1: Wall = { ...w, b: n }
+  if (arc && c) {
+    // both parts keep the circle: each gets the sagitta of its part of the arc
+    w1.sagitta = subArcSagitta(arc, 0, c.t)
+    w2.sagitta = subArcSagitta(arc, c.t, 1)
+  }
+  tx.set('walls', wallId, w1)
   tx.set('walls', w2.id, w2)
   for (const k in openings) {
     const o = openings[k]
@@ -111,7 +131,7 @@ export function addWall(
     let dup = false
     for (const k in g.walls) {
       const w = g.walls[k]
-      if ((w.a === n1 && w.b === n2) || (w.a === n2 && w.b === n1)) { dup = true; break }
+      if (((w.a === n1 && w.b === n2) || (w.a === n2 && w.b === n1)) && wallShapeKey(w) === wallShapeKey({ ...w, a: n1, b: n2, sagitta: undefined })) { dup = true; break }
     }
     if (dup) continue
     const id = newId('w')
@@ -141,6 +161,7 @@ export function healNode(tx: Tx, g: WallGraph, nodeId: Id, openings: Record<Id, 
   if (ws.length !== 2) return
   const [w1, w2] = ws
   if (w1.thickness !== w2.thickness || w1.type !== w2.type || w1.status !== w2.status || w1.height !== w2.height) return
+  if (w1.sagitta !== undefined || w2.sagitta !== undefined) return
   const o1 = w1.a === nodeId ? w1.b : w1.a
   const o2 = w2.a === nodeId ? w2.b : w2.a
   const p = g.nodes[nodeId]
@@ -183,9 +204,7 @@ export function mergeNodes(tx: Tx, g: WallGraph, from: Id, into: Id, openings: R
       deleteWall(tx, g, w.id, openings)
       continue
     }
-    const dup = Object.values(g.walls).some(
-      (o) => o.id !== w.id && ((o.a === nw.a && o.b === nw.b) || (o.a === nw.b && o.b === nw.a)),
-    )
+    const dup = Object.values(g.walls).some((o) => o.id !== w.id && wallShapeKey(o) === wallShapeKey(nw))
     if (dup) {
       tx.remove('walls', w.id)
       for (const k in openings) if (openings[k].wallId === w.id) tx.remove('openings', k)
@@ -257,7 +276,7 @@ export function planarize(tx: Tx, g: WallGraph, openings: Record<Id, Opening>): 
     const A = g.nodes[w.a]
     const B = g.nodes[w.b]
     if (!A || !B) continue
-    const crossings = findCrossings(g, A, B, new Set([id]))
+    const crossings = findCrossings(g, A, B, new Set([id]), w.sagitta)
     const c = crossings.find((x) => x.nodeId !== w.a && x.nodeId !== w.b && !(x.wallId && sharesNode(g, x.wallId, w)))
     if (!c) continue
     let at: Id
@@ -287,7 +306,7 @@ export function planarize(tx: Tx, g: WallGraph, openings: Record<Id, Opening>): 
   const seen = new Map<string, Id>()
   for (const k of Object.keys(g.walls)) {
     const w = g.walls[k]
-    const key = w.a < w.b ? `${w.a}|${w.b}` : `${w.b}|${w.a}`
+    const key = wallShapeKey(w)
     const prev = seen.get(key)
     if (!prev) {
       seen.set(key, k)

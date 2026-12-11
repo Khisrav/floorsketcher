@@ -207,7 +207,7 @@ function circleCircle(c0: Vec2, r0: number, c1: Vec2, r1: number): Vec2[] {
   ]
 }
 
-const onArc = (arc: Arc, t: number) => t >= -1e-9 && t <= 1 + 1e-9
+const onArc = (t: number) => t >= -1e-9 && t <= 1 + 1e-9
 
 /** Crossing points of two paths with their parameters on each (collinear overlaps are not reported). */
 export function intersectPaths(p: Path, q: Path): { point: Vec2; t: number; u: number }[] {
@@ -220,7 +220,7 @@ export function intersectPaths(p: Path, q: Path): { point: Vec2; t: number; u: n
     for (const x of circleCircle(p.arc.center, p.arc.radius, q.arc.center, q.arc.radius)) {
       const t = arcParam(p.arc, x)
       const u = arcParam(q.arc, x)
-      if (onArc(p.arc, t) && onArc(q.arc, u)) out.push({ point: x, t, u })
+      if (onArc(t) && onArc(u)) out.push({ point: x, t, u })
     }
     return out
   }
@@ -231,8 +231,23 @@ export function intersectPaths(p: Path, q: Path): { point: Vec2; t: number; u: n
   for (const s of segCircle(seg.a, seg.b, arc.center, arc.radius)) {
     const x = { x: seg.a.x + (seg.b.x - seg.a.x) * s, y: seg.a.y + (seg.b.y - seg.a.y) * s }
     const v = arcParam(arc, x)
-    if (!onArc(arc, v)) continue
+    if (!onArc(v)) continue
     out.push(p.arc ? { point: x, t: v, u: s } : { point: x, t: s, u: v })
   }
   return out
+}
+
+/** Arc of a wall in a graph (null when the wall is straight or its nodes are missing). */
+export function wallArc(g: { nodes: Record<string, Vec2> }, w: { a: string; b: string; sagitta?: number }): Arc | null {
+  if (!isCurved(w.sagitta)) return null
+  const a = g.nodes[w.a]
+  const b = g.nodes[w.b]
+  return a && b ? makeArc(a, b, w.sagitta) : null
+}
+
+/** Centre-line path of a wall in a graph (null when a node is missing). */
+export function pathOfWall(g: { nodes: Record<string, Vec2> }, w: { a: string; b: string; sagitta?: number }): Path | null {
+  const a = g.nodes[w.a]
+  const b = g.nodes[w.b]
+  return a && b ? wallPath(a, b, w.sagitta) : null
 }

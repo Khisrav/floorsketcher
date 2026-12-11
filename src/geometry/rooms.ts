@@ -1,6 +1,7 @@
 import type { Id, Vec2 } from '../model/types'
 import type { WallGraph, WallJoins, WallOutline } from './walls'
-import { computeWallJoins, computeWallOutlines, getWallJoins } from './walls'
+import { computeWallJoins, computeWallOutlines, faceSamples, getWallJoins } from './walls'
+import { arcSamples } from './arc'
 
 export interface DetectedRoom {
   /** Stable key: the face's node ids rotated so the smallest id is first, joined by ',' (direction-normalised). */
@@ -87,6 +88,8 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
       const centre: Vec2[] = []
       const inner: Vec2[] = []
       const firstIdx: number[] = []
+      /** Direction each step arrived along its wall (0 = a -> b). */
+      const arrive: number[] = []
       let cw = w0
       let cd = d0
       let ok = true
@@ -107,6 +110,7 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
         const s = (r - 1 + deg) % deg
         nodeIds.push(v)
         faceWalls.push(wallIds[cw]!)
+        arrive.push(cd)
         centre.push(nj.pos)
         firstIdx.push(inner.length)
         for (const p of nj.sectors[s]!) inner.push(p)
@@ -120,27 +124,77 @@ export function detectRooms(g: WallGraph, outlines: Map<Id, WallOutline>): Detec
         cd = e.atA ? 0 : 1
         if (cw === w0 && cd === d0) break
       }
-      if (!ok || nodeIds.length < 3) continue
-      if (shoelace(centre) <= 0) continue
-      const poly = faceBacktracks(inner, centre, firstIdx)
+      if (!ok) continue
+      let curved = false
+      for (const id of faceWalls) if (outlines.get(id)?.arc) { curved = true; break }
+      // the centre polygon follows curved walls too (a room can be bounded by just two nodes)
+      const centreFull = curved ? withArcs(centre, faceWalls, arrive, outlines, g) : centre
+      if (centreFull.length < 3) continue
+      if (shoelace(centreFull) <= 0) continue
+      let poly = faceBacktracks(inner, centre, firstIdx)
         ? cleanFace(inner, centre, firstIdx)
         : selfCrosses(inner)
           ? largestLoop(inner)
           : inner
       if (!poly) continue
+      // curved faces: the arc samples go between the corners (faces that needed cleaning keep chords)
+      if (curved && poly === inner) poly = innerWithArcs(inner, firstIdx, faceWalls, arrive, outlines, g)
       const area = shoelace(poly)
       if (area < MIN_ROOM_AREA) continue
       rooms.push({
         key: faceKey(nodeIds),
         nodeIds,
-        centerPolygon: centre.map((p) => ({ x: p.x, y: p.y })),
+        centerPolygon: centreFull.map((p) => ({ x: p.x, y: p.y })),
         innerPolygon: poly.map((p) => ({ x: p.x, y: p.y })),
         area,
         wallIds: faceWalls,
       })
     }
   }
+  // Two faces can share their nodes when curved walls are involved (a circle split by a straight
+  // wall: both halves are bounded by the same two nodes); tell them apart by their walls.
+  if (rooms.length > 1) {
+    const count = new Map<string, number>()
+    for (const r of rooms) count.set(r.key, (count.get(r.key) ?? 0) + 1)
+    for (const r of rooms) if (count.get(r.key)! > 1) r.key += '|' + [...new Set(r.wallIds)].sort().join(',')
+  }
   return rooms
+}
+
+/** Centre polygon of a face with the centre-line samples of its curved walls inserted. */
+function withArcs(centre: Vec2[], walls: Id[], arrive: number[], outlines: Map<Id, WallOutline>, g: WallGraph): Vec2[] {
+  const out: Vec2[] = []
+  for (let i = 0; i < centre.length; i++) {
+    const arc = outlines.get(walls[i]!)?.arc
+    if (arc && g.walls[walls[i]!]) {
+      const pts = arcSamples(arc, 0, 0, 1)
+      out.push(...(arrive[i] === 0 ? pts : pts.reverse()))
+    }
+    out.push(centre[i]!)
+  }
+  return out
+}
+
+/** Inner polygon with the face samples of curved walls inserted between the corners they connect. */
+function innerWithArcs(inner: Vec2[], firstIdx: number[], walls: Id[], arrive: number[], outlines: Map<Id, WallOutline>, g: WallGraph): Vec2[] {
+  const m = inner.length
+  const n = firstIdx.length
+  const out: Vec2[] = []
+  for (let i = 0; i < n; i++) {
+    const k = firstIdx[i]!
+    const arc = outlines.get(walls[i]!)?.arc
+    const w = g.walls[walls[i]!]
+    if (arc && w) {
+      const prev = inner[(k - 1 + m) % m]!
+      const cur = inner[k]!
+      // the room is on the left of travel: the wall's left face going a -> b, its right face going b -> a
+      const half = w.thickness / 2
+      out.push(...(arrive[i] === 0 ? faceSamples(arc, half, prev, cur) : faceSamples(arc, -half, cur, prev).reverse()))
+    }
+    const end = i + 1 < n ? firstIdx[i + 1]! : m
+    for (let j = k; j < end; j++) out.push(inner[j]!)
+  }
+  return out
 }
 
 /** Tolerance (mm) for face edge lengths. */

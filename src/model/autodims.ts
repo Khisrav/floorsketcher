@@ -11,6 +11,7 @@ import { AUTO_DIM_OFFSET_FAR, AUTO_DIM_OFFSET_NEAR, DIM_TEXT_SIZE } from './dime
 import { openingFrame, clampOffset, openingFaceCorners } from './openings'
 import { blockHeight, isStructural, nicheDepth, openingHeight, openingSill } from './defaults'
 import { formatLength } from './units'
+import { arcPoint, pathOfWall, pathPoint, pathTangent, type Arc } from '../geometry/arc'
 
 /** Distance of outer-face chains from the face (mm). */
 export const AUTO_FACE_OFFSET = 450
@@ -62,7 +63,7 @@ export interface AutoSource {
  */
 export function autoLayerOf(id: string): LayerId | null {
   if (id.startsWith('auto-otag:') || id.startsWith('auto-reveal:')) return 'openings'
-  if (id.startsWith('auto-ssize:')) return 'walls'
+  if (id.startsWith('auto-ssize:') || id.startsWith('auto-arc:')) return 'walls'
   if (id.startsWith('auto-fsize:')) return 'furniture'
   if (id.startsWith('auto-thk:')) return 'walls'
   return null
@@ -216,7 +217,8 @@ function exteriorFaces(src: AutoSource): Face[] {
   const faces: Face[] = []
   for (const [wallId, o] of outlines) {
     const w = graph.walls[wallId]
-    if (!w) continue
+    // curved faces get a radius / length tag instead (curvedWallTags)
+    if (!w || o.arc) continue
     const left: Face = { p: o.aLeft, q: o.bLeft, dir: norm(sub(o.bLeft, o.aLeft)), side: 1, wallId }
     const right: Face = { p: o.bRight, q: o.aRight, dir: norm(sub(o.aRight, o.bRight)), side: -1, wallId }
     const cand: Face[] = []
@@ -317,12 +319,25 @@ function roomDims(src: AutoSource): Dimension[] {
     const poly = simplify(room.innerPolygon)
     if (poly.length < 3) continue
     const walls = new Set(room.wallIds)
+    // faces of curved walls around the room: their polygon edges are arc chords, not wall faces
+    const curved: { arc: Arc; r: number[] }[] = []
+    for (const id of walls) {
+      const arc = src.outlines.get(id)?.arc
+      const w = src.graph.walls[id]
+      if (arc && w) curved.push({ arc, r: [arc.radius - w.thickness / 2, arc.radius + w.thickness / 2] })
+    }
+    const onCurve = (p: Vec2, q: Vec2) =>
+      curved.some(({ arc, r }) => {
+        const dp = dist(p, arc.center)
+        const dq = dist(q, arc.center)
+        return r.some((x) => Math.abs(dp - x) < 2 && Math.abs(dq - x) < 2)
+      })
     const corners: Vec2[] = []
     for (const id in src.openings) if (walls.has(src.openings[id].wallId)) corners.push(...jambCorners(src.graph, src.openings[id]))
     for (let i = 0; i < poly.length; i++) {
       const p = poly[i], q = poly[(i + 1) % poly.length]
       const L = dist(p, q)
-      if (L < MIN_FACE) continue
+      if (L < MIN_FACE || (curved.length && onCurve(p, q))) continue
       const dir = norm(sub(q, p))
       const m = scale(add(p, q), 0.5)
       const inward = pointInPolygon(add(m, scale(perp(dir), 20)), room.innerPolygon) ? 1 : -1
@@ -369,7 +384,7 @@ function openingAnnotations(src: AutoSource, out: AutoAnnotations) {
       text,
       size: TAG_SIZE,
     })
-    if (o.kind === 'window' && o.reveal && o.reveal > 0 && o.reveal < f.thickness) {
+    if (o.kind === 'window' && !f.arc && o.reveal && o.reveal > 0 && o.reveal < f.thickness) {
       const s = inside ?? o.side
       for (const [j, away] of [[f.start, -1], [f.end, 1]] as const) {
         const p0 = add(j, scale(f.normal, s * ht))
@@ -402,9 +417,9 @@ function thicknessTags(src: AutoSource, out: AutoTag[]) {
   }
   for (const id in graph.walls) {
     const w = graph.walls[id]
-    const a = graph.nodes[w.a], b = graph.nodes[w.b]
-    if (!a || !b) continue
-    const L = dist(a, b)
+    const path = pathOfWall(graph, w)
+    if (!path) continue
+    const L = path.length
     if (L < 400) continue
     // the middle of the longest stretch of wall without an opening
     const cuts = (byWall.get(id) ?? [])
@@ -420,13 +435,32 @@ function thicknessTags(src: AutoSource, out: AutoTag[]) {
       pos = Math.max(pos, e)
     }
     if (best.len < 300) continue
-    const dir = norm(sub(b, a))
+    const t = (best.from + best.len / 2) / L
     out.push({
       id: `auto-thk:${id}`,
-      center: add(a, scale(dir, best.from + best.len / 2)),
-      angle: readableAngle(dir),
+      center: pathPoint(path, t),
+      angle: readableAngle(pathTangent(path, t)),
       text: formatLength(w.thickness, src.settings.units),
       size: THICKNESS_TAG_SIZE,
+    })
+  }
+}
+
+/** Radius and centre-line length of each curved wall, beside the middle of its convex face. */
+function curvedWallTags(src: AutoSource, out: AutoTag[]) {
+  const units = src.settings.units
+  for (const [id, o] of src.outlines) {
+    const arc = o.arc
+    const w = src.graph.walls[id]
+    if (!arc || !w) continue
+    // the left side of travel is towards the centre when sweep > 0: go the other way, past the wall
+    const off = -Math.sign(arc.sweep) * (w.thickness / 2 + TAG_SIZE * 1.6)
+    out.push({
+      id: `auto-arc:${id}`,
+      center: arcPoint(arc, 0.5, off),
+      angle: readableAngle(pathTangent({ a: arc.a, b: arc.b, arc, length: arc.length }, 0.5)),
+      text: `R ${formatLength(arc.radius, units)}  L ${formatLength(arc.length, units)}`,
+      size: TAG_SIZE,
     })
   }
 }
@@ -517,6 +551,7 @@ export function computeAutoAnnotations(src: AutoSource): AutoAnnotations {
   if (on.interior) out.dims.push(...roomDims(src))
   if (on.openings) openingAnnotations(src, out)
   if (on.thickness) thicknessTags(src, out.tags)
+  if (on.arcs) curvedWallTags(src, out.tags)
   if (on.furniture) furnitureTags(src, out.tags)
   if (s.hiddenAutoDims.length) {
     const hidden = new Set(s.hiddenAutoDims)

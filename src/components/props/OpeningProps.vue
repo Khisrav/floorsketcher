@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { clampOffset, overlapsOpening } from '../../model/openings'
+import { wallLength as wallLengthOf } from '../../model/ops'
 import { DOOR_STYLES, doorHasHinge, doorHasSide, doorStyle, nicheDepth, openingHeight, openingSill } from '../../model/defaults'
 import type { DoorStyle, Opening } from '../../model/types'
 
@@ -10,11 +11,10 @@ const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
 const units = computed(() => doc.settings.units)
 const o = computed(() => doc.openings[props.id])
+// arc length on a curved wall
 const wallLength = computed(() => {
   const w = o.value && doc.walls[o.value.wallId]
-  const a = w && doc.nodes[w.a]
-  const b = w && doc.nodes[w.b]
-  return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0
+  return w ? wallLengthOf(doc.graph, w) : 0
 })
 const offset = computed(() => (o.value ? clampOffset(o.value.offset, o.value.width, wallLength.value) : 0))
 const fromStart = computed(() => offset.value - (o.value?.width ?? 0) / 2)

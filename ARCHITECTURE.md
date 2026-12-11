@@ -26,6 +26,13 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
 - Walls carry an optional renovation `status` ('new' / 'demolish'); walls to demolish are left out of room
   detection (`detectPlanRooms` in `geometry/rooms.ts`), so the rooms are the plan after the renovation.
   Drawing groups and hatching per group: `wallGroup` / `WALL_HATCH` in `defaults.ts`.
+- Curved walls: `Wall.sagitta` (signed bulge of the arc's midpoint from the chord, + = left of a->b, capped at a
+  semicircle). Arc math, paths (straight or curved) and intersections live in `geometry/arc.ts`. The join engine in
+  `geometry/walls.ts` joins a curved wall along its end tangents and inserts the arc's fixed samples into its outline;
+  room detection inserts the same samples into rooms (so faces meet exactly) and keeps room keys unchanged.
+  Crossings, splitting (`splitWall` keeps the circle), planarize, snapping, hit tests and openings (`framePoint` /
+  `frameRun` follow the arc) all go through those paths. Bend in the UI: the round knob beside a selected wall's
+  middle handle (or Alt+drag the middle handle), or Curve / Radius in the wall panel. Mirroring flips the bulge.
 - Columns and drywall boxes are `Block`s of kind `column` / `box` (`isStructural`): placed and edited like
   furniture, but drawn by `WallsLayer` and living on the walls layer (`blockLayer`).
 - Rooms (hand-drawn, or `RoomMeta` of detected ones) have optional `height`, `type` (room / balcony / loggia /

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Screen-space edit handles for the current selection: wall endpoints (drag to move / connect),
-// wall midpoint (drag to offset the wall parallel) and a rotate handle above the selection bounds.
+// wall midpoint (drag to offset the wall parallel), the bend knob beside it, and a rotate handle above the selection bounds.
 // Hit testing of these handles lives in tools/select.ts (computeHandles), so this layer is display-only.
 import { computed } from 'vue'
 import { useDocumentStore } from '../../stores/document'
@@ -29,11 +29,15 @@ const shapes = computed(() => {
   const nodes: { key: string; x: number; y: number; on: boolean }[] = []
   const mids: { key: string; x: number; y: number }[] = []
   let rotate: { x: number; y: number; sx: number; sy: number } | null = null
+  let bend: { x: number; y: number; sx: number; sy: number } | null = null
   for (const h of s.handles) {
     const p = S(h.at)
     if (h.kind === 'node') nodes.push({ key: h.nodeId, x: p.x, y: p.y, on: sel.has({ kind: 'nodes', id: h.nodeId }) })
     else if (h.kind === 'wallMid') mids.push({ key: h.wallId, x: p.x, y: p.y })
-    else {
+    else if (h.kind === 'wallBend') {
+      const st = S(h.stem)
+      bend = { x: p.x, y: p.y, sx: st.x, sy: st.y }
+    } else {
       const st = S(h.stem)
       rotate = { x: p.x, y: p.y, sx: st.x, sy: st.y }
     }
@@ -44,7 +48,7 @@ const shapes = computed(() => {
     const b = S({ x: s.bounds.maxX, y: s.bounds.maxY })
     frame = { x: a.x - 4, y: a.y - 4, w: b.x - a.x + 8, h: b.y - a.y + 8 }
   }
-  return { nodes, mids, rotate, frame }
+  return { nodes, mids, rotate, bend, frame }
 })
 
 const H = HANDLE_PX
@@ -81,6 +85,12 @@ const H = HANDLE_PX
         stroke="var(--select)"
         stroke-width="1.2"
       />
+    </g>
+    <g v-if="shapes.bend">
+      <line :x1="shapes.bend.sx" :y1="shapes.bend.sy" :x2="shapes.bend.x" :y2="shapes.bend.y" stroke="var(--select)" stroke-width="1" stroke-dasharray="2 2" />
+      <!-- bend knob: a small arc inside a circle -->
+      <circle :cx="shapes.bend.x" :cy="shapes.bend.y" r="6" fill="var(--canvas-bg)" stroke="var(--select)" stroke-width="1.5" />
+      <path :transform="`translate(${shapes.bend.x},${shapes.bend.y})`" d="M-3 1Q0 -3 3 1" fill="none" stroke="var(--select)" stroke-width="1.2" />
     </g>
     <rect
       v-for="m in shapes.mids"

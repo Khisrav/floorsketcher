@@ -1,5 +1,6 @@
 import type { Id, Vec2, Wall, WallNode } from '../model/types'
-import { closestOnSegment, dist, lineIntersect, segmentIntersect } from './vec'
+import { dist, lineIntersect } from './vec'
+import { arcParam, arcPolyline, arcSamples, arcTangent, pathBounds, pathClosest, wallArc, wallPath, intersectPaths, type Arc } from './arc'
 
 export interface WallGraph {
   nodes: Record<Id, WallNode>
@@ -22,6 +23,8 @@ export interface WallOutline {
   aRight: Vec2
   bLeft: Vec2
   bRight: Vec2
+  /** Centre-line arc of a curved wall (its faces in `polygon` follow the arc). */
+  arc?: Arc
 }
 
 /** One incident wall at a node (extends the public nodeIncidence entry). */
@@ -84,7 +87,7 @@ export function nodeIncidence(g: WallGraph): Map<Id, { wallId: Id; other: Id; an
   return buildIncidence(g)
 }
 
-function buildIncidence(g: WallGraph): Map<Id, IncidentWall[]> {
+function buildIncidence(g: WallGraph, arcs?: Map<Id, Arc>): Map<Id, IncidentWall[]> {
   const inc = new Map<Id, IncidentWall[]>()
   const push = (n: Id, e: IncidentWall) => {
     const l = inc.get(n)
@@ -104,6 +107,15 @@ function buildIncidence(g: WallGraph): Map<Id, IncidentWall[]> {
     const ux = dx / L
     const uy = dy / L
     const half = Math.max(0, w.thickness) / 2
+    const arc = arcs?.get(w.id)
+    if (arc) {
+      // a curved wall joins its neighbours along its end tangents
+      const ta = arcTangent(arc, 0)
+      const tb = arcTangent(arc, 1)
+      push(w.a, { wallId: w.id, other: w.b, angle: Math.atan2(ta.y, ta.x), atA: true, half, dir: ta, length: arc.length })
+      push(w.b, { wallId: w.id, other: w.a, angle: Math.atan2(-tb.y, -tb.x), atA: false, half, dir: { x: -tb.x, y: -tb.y }, length: arc.length })
+      continue
+    }
     push(w.a, { wallId: w.id, other: w.b, angle: Math.atan2(uy, ux), atA: true, half, dir: { x: ux, y: uy }, length: L })
     push(w.b, { wallId: w.id, other: w.a, angle: Math.atan2(-uy, -ux), atA: false, half, dir: { x: -ux, y: -uy }, length: L })
   }
@@ -184,7 +196,14 @@ export function computeWallOutlines(g: WallGraph): Map<Id, WallOutline> {
 
 /** computeWallOutlines plus the join data (also attached to the outlines map, see getWallJoins). */
 export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>; joins: WallJoins } {
-  const inc = buildIncidence(g)
+  let arcs: Map<Id, Arc> | undefined
+  for (const id in g.walls) {
+    const w = g.walls[id]!
+    if (w.sagitta === undefined) continue
+    const arc = wallArc(g, w)
+    if (arc) (arcs ??= new Map()).set(id, arc)
+  }
+  const inc = buildIncidence(g, arcs)
   const ends = new Map<Id, { a?: EndBuild; b?: EndBuild }>()
   const slots = new Map<Id, { a: number; b: number }>()
   const nodes = new Map<Id, NodeJoin>()
@@ -266,7 +285,7 @@ export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>
     }
     const aPts = endPoints(e.a)
     const bPts = endPoints(e.b)
-    const o = buildOutline(w.id, aPts, bPts)
+    const o = buildOutline(w.id, aPts, bPts, arcs?.get(w.id), w.thickness)
     outlines.set(w.id, o)
     const flags = checkOutline(o, aPts, bPts, e.a, e.b, A, B)
     if (flags === 0) continue
@@ -297,10 +316,11 @@ export function computeWallJoins(g: WallGraph): { outlines: Map<Id, WallOutline>
       const B = g.nodes[w.b]!
       const aPts = endPoints(e.a!)
       const bPts = endPoints(e.b!)
-      const o = buildOutline(id, aPts, bPts)
+      const arc = arcs?.get(id)
+      const o = buildOutline(id, aPts, bPts, arc, w.thickness)
       // Demotions only move corners towards their node, so this holds unless the caps themselves
       // are malformed (extreme thickness ratios at sharp angles): fall back to the bare footprint.
-      outlines.set(id, checkOutline(o, aPts, bPts, e.a!, e.b!, A, B) === 0 ? o : footprint(id, A, B, w.thickness))
+      outlines.set(id, checkOutline(o, aPts, bPts, e.a!, e.b!, A, B) === 0 ? o : footprint(id, A, B, w.thickness, arc))
     }
   }
 
@@ -363,20 +383,37 @@ function assignEnds(nb: NodeBuild, setEnd: (e: IncidentWall, end: EndBuild) => v
   }
 }
 
-/** Outline polygon from the end point lists aPts (aRight ... aLeft) and bPts (bLeft ... bRight). */
-function buildOutline(wallId: Id, aPts: Vec2[], bPts: Vec2[]): WallOutline {
+/**
+ * Outline polygon from the end point lists aPts (aRight ... aLeft) and bPts (bLeft ... bRight). A
+ * curved wall's faces follow its arc between the corners: the arc's fixed samples (shared with the
+ * rooms beside it, see detectRooms) are inserted along both sides.
+ */
+function buildOutline(wallId: Id, aPts: Vec2[], bPts: Vec2[], arc?: Arc, thickness = 0): WallOutline {
   const aLeft = aPts[aPts.length - 1]!
   const aRight = aPts[0]!
   const bLeft = bPts[0]!
   const bRight = bPts[bPts.length - 1]!
   const polygon: Vec2[] = [aLeft]
+  if (arc) polygon.push(...faceSamples(arc, thickness / 2, aLeft, bLeft))
   for (const p of bPts) polygon.push(p)
+  if (arc) polygon.push(...faceSamples(arc, -thickness / 2, aRight, bRight).reverse())
   for (let k = 0; k < aPts.length - 1; k++) polygon.push(aPts[k]!)
-  return { wallId, polygon, aLeft, aRight, bLeft, bRight }
+  return arc ? { wallId, polygon, aLeft, aRight, bLeft, bRight, arc } : { wallId, polygon, aLeft, aRight, bLeft, bRight }
+}
+
+/** Arc samples (offset `off`, a -> b order) strictly between the corner points p (near a) and q (near b). */
+export function faceSamples(arc: Arc, off: number, p: Vec2, q: Vec2): Vec2[] {
+  return arcSamples(arc, off, arcParam(arc, p), arcParam(arc, q))
 }
 
 /** Square-ended footprint of a wall (last-resort outline). */
-function footprint(wallId: Id, A: Vec2, B: Vec2, thickness: number): WallOutline {
+function footprint(wallId: Id, A: Vec2, B: Vec2, thickness: number, arc?: Arc): WallOutline {
+  if (arc) {
+    const left = arcPolyline(arc, thickness / 2)
+    const right = arcPolyline(arc, -thickness / 2)
+    const polygon = [...left, ...right.reverse()]
+    return { wallId, polygon, aLeft: left[0]!, bLeft: left[left.length - 1]!, bRight: right[0]!, aRight: right[right.length - 1]!, arc }
+  }
   const L = Math.hypot(B.x - A.x, B.y - A.y)
   const h = Math.max(0, thickness) / 2
   const px = (-(B.y - A.y) / L) * h
@@ -568,17 +605,16 @@ export function hitWallSegment(g: WallGraph, p: Vec2, tol: number): { wallId: Id
     const A = g.nodes[w.a]
     const B = g.nodes[w.b]
     if (!A || !B) continue
-    if (p.x < Math.min(A.x, B.x) - tol || p.x > Math.max(A.x, B.x) + tol) continue
-    if (p.y < Math.min(A.y, B.y) - tol || p.y > Math.max(A.y, B.y) + tol) continue
-    const L = dist(A, B)
+    const path = wallPath(A, B, w.sagitta)
+    const bb = path.arc ? pathBounds(path) : { minX: Math.min(A.x, B.x), maxX: Math.max(A.x, B.x), minY: Math.min(A.y, B.y), maxY: Math.max(A.y, B.y) }
+    if (p.x < bb.minX - tol || p.x > bb.maxX + tol || p.y < bb.minY - tol || p.y > bb.maxY + tol) continue
+    const L = path.length
     if (L <= 2 * tol) continue
-    const c = closestOnSegment(p, A, B)
-    const along = c.t * L
-    if (along < tol || along > L - tol) continue
-    const d = dist(c.point, p)
-    if (d <= bestD) {
-      bestD = d
-      best = { wallId: w.id, point: c.point, along }
+    const c = pathClosest(path, p)
+    if (c.along < tol || c.along > L - tol) continue
+    if (c.dist <= bestD) {
+      bestD = c.dist
+      best = { wallId: w.id, point: c.point, along: c.along }
     }
   }
   return best
@@ -620,31 +656,35 @@ export const TOUCH_TOL = 1
  *  unless they are on a wall interior (then the caller splits that wall at a/b).
  *  Wall-interior hits within 1 mm of the wall's own nodes are reported as node touches instead.
  *  When a or b lies within 1 mm of a wall interior, the hit is reported at t = 0 / 1 with the point
- *  projected onto the wall. Collinear overlaps report the nodes inside a-b and a/b inside the wall. */
+ *  projected onto the wall. Collinear overlaps report the nodes inside a-b and a/b inside the wall.
+ *  With `sagitta`, the probe a-b is that arc (t is then the arc parameter); curved walls are hit along
+ *  their arcs. */
 export function findCrossings(
   g: WallGraph,
   a: Vec2,
   b: Vec2,
   excludeWalls?: Set<Id>,
+  sagitta?: number,
 ): { point: Vec2; t: number; wallId?: Id; along?: number; nodeId?: Id }[] {
   const out: { point: Vec2; t: number; wallId?: Id; along?: number; nodeId?: Id }[] = []
-  const L = dist(a, b)
+  const probe = wallPath(a, b, sagitta)
+  const L = probe.length
   if (L < 1e-9) return out
   const T = TOUCH_TOL
-  const minX = Math.min(a.x, b.x) - T
-  const maxX = Math.max(a.x, b.x) + T
-  const minY = Math.min(a.y, b.y) - T
-  const maxY = Math.max(a.y, b.y) + T
+  const pb = pathBounds(probe)
+  const minX = pb.minX - T
+  const maxX = pb.maxX + T
+  const minY = pb.minY - T
+  const maxY = pb.maxY + T
   const seen = new Set<Id>()
 
   const checkNode = (id: Id, P: WallNode) => {
     if (seen.has(id)) return
     seen.add(id)
     if (P.x < minX || P.x > maxX || P.y < minY || P.y > maxY) return
-    const c = closestOnSegment(P, a, b)
-    if (dist(P, c.point) > T) return
-    const along = c.t * L
-    if (along <= T || L - along <= T) return
+    const c = pathClosest(probe, P)
+    if (c.dist > T) return
+    if (c.along <= T || L - c.along <= T) return
     out.push({ point: { x: P.x, y: P.y }, t: c.t, nodeId: id })
   }
 
@@ -656,8 +696,10 @@ export function findCrossings(
     if (!A || !B) continue
     checkNode(w.a, A)
     checkNode(w.b, B)
-    if (Math.max(A.x, B.x) < minX || Math.min(A.x, B.x) > maxX || Math.max(A.y, B.y) < minY || Math.min(A.y, B.y) > maxY) continue
-    const WL = dist(A, B)
+    const path = wallPath(A, B, w.sagitta)
+    const bb = path.arc ? pathBounds(path) : { minX: Math.min(A.x, B.x), maxX: Math.max(A.x, B.x), minY: Math.min(A.y, B.y), maxY: Math.max(A.y, B.y) }
+    if (bb.maxX < minX || bb.minX > maxX || bb.maxY < minY || bb.minY > maxY) continue
+    const WL = path.length
     if (WL <= 2 * T) continue
     const hits: { point: Vec2; t: number; along: number }[] = []
     const addHit = (point: Vec2, t: number, along: number) => {
@@ -666,12 +708,11 @@ export function findCrossings(
       hits.push({ point, t, along })
     }
     // a / b resting on the wall interior (T touch, possibly with tiny numerical gap)
-    const ca = closestOnSegment(a, A, B)
-    if (dist(a, ca.point) <= T) addHit(ca.point, 0, ca.t * WL)
-    const cb = closestOnSegment(b, A, B)
-    if (dist(b, cb.point) <= T) addHit(cb.point, 1, cb.t * WL)
-    const si = segmentIntersect(a, b, A, B)
-    if (si) addHit(si.point, si.t, si.u * WL)
+    const ca = pathClosest(path, a)
+    if (ca.dist <= T) addHit(ca.point, 0, ca.along)
+    const cb = pathClosest(path, b)
+    if (cb.dist <= T) addHit(cb.point, 1, cb.along)
+    for (const x of intersectPaths(probe, path)) addHit(x.point, x.t, x.u * WL)
     for (const h of hits) out.push({ point: h.point, t: h.t, wallId: w.id, along: h.along })
   }
   out.sort((p, q) => p.t - q.t)

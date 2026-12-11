@@ -17,6 +17,7 @@ import {
   boundsValid,
   emptyBounds,
   extendBounds,
+  isReflection,
   isTranslation,
   mirror,
   rotation,
@@ -170,6 +171,13 @@ export function applyTransform(tx: Tx, doc: DocumentStore, t: TransformTargets, 
     if (!n) continue
     const p = applyAffine(m, n)
     tx.set('nodes', id, { id, x: p.x, y: p.y })
+  }
+  if (isReflection(m)) {
+    // a mirrored arc bows to the other side of its (mirrored) chord
+    for (const id of t.fullWalls) {
+      const w = g.walls[id]
+      if (w && w.sagitta !== undefined) tx.set('walls', id, { ...w, sagitta: -w.sagitta })
+    }
   }
   if (!isTranslation(m)) {
     for (const id of t.wallOpenings) {
