@@ -187,7 +187,6 @@ it('inspectArea', () => {
   EQUAL = !!eq
   const g = fuzz(sd!)
   const out = computeWallOutlines(g)
-  const polys = [...out.values()].map((o) => o.polygon)
   const r = rng(5)
   for (const room of detectRooms(g, out)) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
