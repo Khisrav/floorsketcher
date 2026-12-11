@@ -18,6 +18,8 @@ export type ToolId =
   | 'measure'
   | 'pan'
   | 'block'
+  | 'underlay-calibrate'
+  | 'underlay-move'
 
 export interface ToolPointer {
   world: Vec2

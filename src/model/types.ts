@@ -24,12 +24,17 @@ export interface WallNode {
   y: number
 }
 
+/** Free-text comment the user attached to an item (shown in its panel and as a marker on the plan). */
+export interface Notable {
+  note?: string
+}
+
 export type WallType = 'exterior' | 'interior' | 'partition'
 
 /** Renovation status: kept as is, built new, or to be demolished (unset = existing). */
 export type WallStatus = 'existing' | 'new' | 'demolish'
 
-export interface Wall {
+export interface Wall extends Notable {
   id: Id
   a: Id // node id
   b: Id // node id
@@ -53,7 +58,7 @@ export interface Wall {
 export type RoomType = 'room' | 'balcony' | 'loggia' | 'zone'
 
 /** Fields shared by hand-drawn rooms and the metadata of detected rooms. */
-export interface RoomProps {
+export interface RoomProps extends Notable {
   /** Ceiling height override (mm); falls back to DocSettings.ceilingHeight. */
   height?: number
   /** Unset = 'room'. */
@@ -80,7 +85,7 @@ export type OpeningKind = 'door' | 'window' | 'niche'
 /** Door leaf arrangement (unset = 'single'). */
 export type DoorStyle = 'single' | 'double' | 'sliding' | 'pocket' | 'bifold' | 'doorway' | 'balcony'
 
-export interface Opening {
+export interface Opening extends Notable {
   id: Id
   kind: OpeningKind
   wallId: Id
@@ -112,7 +117,7 @@ export interface Opening {
 
 export type DimensionKind = 'aligned' | 'horizontal' | 'vertical'
 
-export interface Dimension {
+export interface Dimension extends Notable {
   id: Id
   kind: DimensionKind
   /** >= 2 points. More than 2 = chained dimension sharing one dimension line. */
@@ -131,9 +136,21 @@ export interface TextNote {
   rotation: number // degrees
 }
 
-export type BlockKind = 'bed' | 'sofa' | 'table' | 'toilet' | 'sink' | 'bath' | 'stove' | 'column' | 'box'
+export type BlockKind =
+  // living
+  | 'sofa' | 'cornerSofa' | 'coffeeTable' | 'tvUnit' | 'shelf' | 'piano' | 'plant' | 'rug'
+  // bedroom
+  | 'bed' | 'nightstand' | 'wardrobe' | 'dresser'
+  // dining / office
+  | 'table' | 'roundTable' | 'chair' | 'desk' | 'officeChair'
+  // kitchen
+  | 'counter' | 'kitchenSink' | 'stove' | 'oven' | 'fridge' | 'dishwasher'
+  // bathroom
+  | 'toilet' | 'bidet' | 'sink' | 'bath' | 'shower' | 'showerQuadrant' | 'washer'
+  // building
+  | 'stairs' | 'column' | 'box'
 
-export interface Block {
+export interface Block extends Notable {
   id: Id
   kind: BlockKind
   x: number // centre
@@ -142,6 +159,8 @@ export interface Block {
   depth: number
   rotation: number // degrees
   mirrored: boolean
+  /** Catalogue name it was placed as ("Double bed", "Armchair"); falls back to the kind's label. */
+  name?: string
   /** Height (mm) of structural blocks (columns, drywall boxes). Columns default to the ceiling. */
   height?: number
 }
@@ -183,9 +202,34 @@ export interface DocSettings {
   defaultWallStatus: WallStatus
 }
 
+/**
+ * Raster image (scanned plan) placed under the drawing to trace over. Never printed or exported.
+ * Image pixel (px, py) maps to world `(x, y) + R(rotation) · (px, py) · scale`.
+ */
+export interface Underlay {
+  /** Image as a data: URL (kept in the project file). */
+  src: string
+  /** Natural size in pixels. */
+  pxWidth: number
+  pxHeight: number
+  /** World position (mm) of the image's top-left corner. */
+  x: number
+  y: number
+  /** Millimetres per image pixel. */
+  scale: number
+  /** Degrees, clockwise on screen (like blocks). */
+  rotation: number
+  /** 0..1 */
+  opacity: number
+  visible: boolean
+}
+
 export interface FloorDocument {
   version: 1
   name: string
+  /** Project-wide notes. */
+  notes?: string
+  underlay?: Underlay | null
   settings: DocSettings
   layers: Record<LayerId, LayerState>
   nodes: Record<Id, WallNode>

@@ -117,6 +117,11 @@ export function useKeyboard() {
     if (e.shiftKey && (e.code === 'Digit1')) { view.fitBounds(documentBounds(doc.snapshot())); return }
     if (e.shiftKey && (e.code === 'Digit0')) { view.setZoomPercent(100); return }
     if (e.altKey || e.shiftKey) return
+    if (k === 'f') {
+      e.preventDefault()
+      tools.libraryOpen = true
+      return
+    }
     const t = toolByShortcut(k)
     if (t) {
       e.preventDefault()

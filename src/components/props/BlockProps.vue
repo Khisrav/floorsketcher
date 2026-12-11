@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import NumberField from '../NumberField.vue'
+import { formatLength } from '../../model/units'
 import { useDocumentStore } from '../../stores/document'
 import { BLOCK_DEFAULTS, blockHeight, isStructural } from '../../model/defaults'
 import type { Block, BlockKind } from '../../model/types'
+import { CATALOG, CATEGORIES, KIND_CATEGORY, blockName } from '../../model/catalog'
 
 const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
@@ -12,7 +14,17 @@ const block = computed(() => doc.blocks[props.id])
 const structural = computed(() => !!block.value && isStructural(block.value))
 // furniture and building elements are not interchangeable: offer kinds of the same family
 const kinds = computed(() => (Object.keys(BLOCK_DEFAULTS) as BlockKind[]).filter((k) => isStructural({ kind: k }) === structural.value))
-const title = computed(() => (structural.value ? BLOCK_DEFAULTS[block.value!.kind].label : 'Furniture'))
+/** Kinds grouped by library category, for the Kind picker. */
+const kindGroups = computed(() =>
+  CATEGORIES.map((c) => ({ label: c.label, kinds: kinds.value.filter((k) => KIND_CATEGORY[k] === c.id) })).filter((g) => g.kinds.length),
+)
+/** Catalogue sizes of the same kind. */
+const presets = computed(() => (block.value ? CATALOG.filter((i) => i.kind === block.value!.kind) : []))
+const currentPreset = computed(() => {
+  const b = block.value
+  return presets.value.find((i) => i.name === b?.name && i.width === b.width && i.depth === b.depth)?.id ?? ''
+})
+const title = computed(() => (block.value ? blockName(block.value) : 'Furniture'))
 // UI angle is counter-clockwise (math style), the model rotates clockwise on screen.
 const uiRotation = computed(() => {
   const r = block.value ? (((-block.value.rotation % 360) + 360) % 360) : 0
@@ -22,6 +34,10 @@ const uiRotation = computed(() => {
 function patch(label: string, p: Partial<Block>) {
   doc.transact(label, (tx) => tx.patch('blocks', props.id, p))
 }
+function applyPreset(id: string) {
+  const it = CATALOG.find((i) => i.id === id)
+  if (it) patch('Change furniture size', { name: it.name, width: it.width, depth: it.depth })
+}
 </script>
 
 <template>
@@ -29,9 +45,28 @@ function patch(label: string, p: Partial<Block>) {
     <div class="panel-title">{{ title }}</div>
     <div class="field">
       <span class="field-label">Kind</span>
-      <select class="input" :value="block.kind" @change="patch('Change furniture type', { kind: ($event.target as HTMLSelectElement).value as BlockKind })">
-        <option v-for="k in kinds" :key="k" :value="k">{{ BLOCK_DEFAULTS[k].label }}</option>
+      <!-- a new kind drops the catalogue name, which described the old one -->
+      <select class="input" :value="block.kind" @change="patch('Change furniture type', { kind: ($event.target as HTMLSelectElement).value as BlockKind, name: undefined })">
+        <optgroup v-for="g in kindGroups" :key="g.label" :label="g.label">
+          <option v-for="k in g.kinds" :key="k" :value="k">{{ BLOCK_DEFAULTS[k].label }}</option>
+        </optgroup>
       </select>
+    </div>
+    <div v-if="presets.length > 1" class="field">
+      <span class="field-label">Preset</span>
+      <select class="input" :value="currentPreset" @change="applyPreset(($event.target as HTMLSelectElement).value)">
+        <option value="" disabled>Custom</option>
+        <option v-for="it in presets" :key="it.id" :value="it.id">{{ it.name }} ({{ formatLength(it.width, units) }} × {{ formatLength(it.depth, units) }})</option>
+      </select>
+    </div>
+    <div class="field">
+      <span class="field-label">Name</span>
+      <input
+        class="input"
+        :value="block.name ?? ''"
+        :placeholder="BLOCK_DEFAULTS[block.kind].label"
+        @change="patch('Rename furniture', { name: ($event.target as HTMLInputElement).value.trim() || undefined })"
+      />
     </div>
     <div class="field">
       <span class="field-label">Width</span>

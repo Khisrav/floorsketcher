@@ -1,6 +1,5 @@
 import type { ToolContext, ToolDef, ToolInstance, ToolPointer } from './types'
 import type { Block, Vec2 } from '../model/types'
-import { BLOCK_DEFAULTS } from '../model/defaults'
 import { blockCorners } from '../model/blocks'
 import { newId } from '../model/ids'
 import { pathOfWall, pathTangent } from '../geometry/arc'
@@ -25,7 +24,7 @@ export const blockTool: ToolDef = {
     let alt = false
 
     function place(world: Vec2): Pick<Block, 'x' | 'y' | 'rotation'> {
-      const size = BLOCK_DEFAULTS[ctx.tools.blockKind]
+      const size = ctx.tools.blockItem
       if (!alt) {
         const hit = hitWallSegment(ctx.doc.graph, world, WALL_SNAP)
         if (hit) {
@@ -52,7 +51,7 @@ export const blockTool: ToolDef = {
 
     function draw() {
       if (!cursor) return
-      const size = BLOCK_DEFAULTS[ctx.tools.blockKind]
+      const size = ctx.tools.blockItem
       const pl = place(cursor)
       const c = blockCorners({ ...pl, width: size.width, depth: size.depth })
       ctx.tools.setOverlay({
@@ -71,13 +70,10 @@ export const blockTool: ToolDef = {
       onPointerDown(e: ToolPointer) {
         if (e.button !== 0) return
         alt = e.alt
-        const kind = ctx.tools.blockKind
-        const size = BLOCK_DEFAULTS[kind]
+        const { kind, name, width, depth } = ctx.tools.blockItem
         const pl = place(e.world)
         const id = newId('b')
-        ctx.doc.transact('Add furniture', (tx) =>
-          tx.set('blocks', id, { id, kind, ...pl, width: size.width, depth: size.depth, mirrored: false }),
-        )
+        ctx.doc.transact('Add furniture', (tx) => tx.set('blocks', id, { id, kind, name, ...pl, width, depth, mirrored: false }))
       },
       onKeyDown(e: KeyboardEvent) {
         if (e.ctrlKey || e.metaKey) return false

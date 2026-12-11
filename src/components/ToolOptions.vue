@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Options bar for the opening tools: size and type of the next door / window / niche, set before
-// clicking (typing a width while hovering a wall still works and updates the width here).
+// clicking (typing a width while hovering a wall still works and updates the width here); for the
+// furniture tool, the chosen catalogue item and its size.
 import { computed } from 'vue'
 import NumberField from './NumberField.vue'
 import { useToolStore } from '../stores/tool'
@@ -27,7 +28,26 @@ function setStyle(s: DoorStyle) {
 
 <template>
   <div
-    v-if="kind && p"
+    v-if="tools.active === 'block'"
+    class="absolute top-2 left-2 z-10 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 py-1 pr-2 pl-1 text-[12px] shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+    role="toolbar"
+    aria-label="furniture options"
+    @pointerdown.stop
+  >
+    <button class="rounded-md px-2 py-1 font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800" title="Choose from the library (F)" @click="tools.libraryOpen = true">
+      {{ tools.blockItem.name }} ▾
+    </button>
+    <label class="field !px-1 !py-0">
+      <span class="text-slate-500">W</span>
+      <NumberField class="!w-20" :model-value="tools.blockItem.width" :units="units" :min="10" @update:model-value="(v) => (tools.blockItem = { ...tools.blockItem, width: v })" />
+    </label>
+    <label class="field !px-1 !py-0">
+      <span class="text-slate-500">D</span>
+      <NumberField class="!w-20" :model-value="tools.blockItem.depth" :units="units" :min="10" @update:model-value="(v) => (tools.blockItem = { ...tools.blockItem, depth: v })" />
+    </label>
+  </div>
+  <div
+    v-else-if="kind && p"
     class="absolute top-2 left-2 z-10 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 py-1 pr-2 text-[12px] shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
     role="toolbar"
     :aria-label="`${kind} options`"

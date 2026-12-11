@@ -10,6 +10,7 @@ import { textTool } from './text'
 import { measureTool } from './measure'
 import { panTool } from './pan'
 import { blockTool } from './block'
+import { underlayCalibrateTool, underlayMoveTool } from './underlay'
 
 /** All tools in toolbar order. */
 export const TOOLS: ToolDef[] = [
@@ -25,6 +26,8 @@ export const TOOLS: ToolDef[] = [
   measureTool,
   panTool,
   blockTool,
+  underlayCalibrateTool,
+  underlayMoveTool,
 ]
 
 const byId = new Map(TOOLS.map((t) => [t.id, t]))

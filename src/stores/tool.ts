@@ -2,7 +2,8 @@ import { defineStore } from 'pinia'
 import { reactive, ref, shallowRef } from 'vue'
 import type { Overlay, ToolId } from '../tools/types'
 import type { SnapResult } from '../geometry/snap'
-import type { BlockKind, DoorStyle, OpeningKind } from '../model/types'
+import type { DoorStyle, OpeningKind } from '../model/types'
+import { CATALOG, templateOf, type BlockTemplate } from '../model/catalog'
 import { DOOR_HEIGHT, DOOR_WIDTH, NICHE_WIDTH, WINDOW_HEIGHT, WINDOW_SILL, WINDOW_WIDTH } from '../model/defaults'
 
 /** Size and type used by the door / window / niche tools for the next placed opening. */
@@ -29,8 +30,10 @@ export const useToolStore = defineStore('tool', () => {
   const input = ref('')
   /** Short instruction shown in the status bar. */
   const hint = ref('')
-  /** Block kind to place with the block tool. */
-  const blockKind = ref<BlockKind>('bed')
+  /** Furniture the block tool places next (kind, catalogue name and size; size editable in the options bar). */
+  const blockItem = ref<BlockTemplate>(templateOf(CATALOG.find((i) => i.kind === 'bed' && i.width === 1600)!))
+  /** Furniture library panel open (toolbar button or the F key). */
+  const libraryOpen = ref(false)
   /** Preset sizes of the opening tools (edited in the tool options bar before placing). */
   const openingPresets = reactive<Record<OpeningKind, OpeningPreset>>({
     door: { width: DOOR_WIDTH, height: DOOR_HEIGHT, sill: 0, style: 'single', depth: 0 },
@@ -39,6 +42,13 @@ export const useToolStore = defineStore('tool', () => {
   })
   /** Room tool mode. */
   const paletteOpen = ref(false)
+  /**
+   * Open right-click menu: canvas-local position, world point, and the selection it was opened for
+   * (`selKey`, so it closes when the selection changes under it).
+   */
+  const contextMenu = ref<{ x: number; y: number; world: { x: number; y: number }; selKey: string } | null>(null)
+  /** Bumped to ask the properties panel to focus the selected item's note field. */
+  const noteFocus = ref(0)
 
   function setOverlay(o: Overlay) {
     overlay.value = o
@@ -48,5 +58,5 @@ export const useToolStore = defineStore('tool', () => {
     snap.value = null
   }
 
-  return { active, previous, overlay, snap, input, hint, blockKind, openingPresets, paletteOpen, setOverlay, clearOverlay }
+  return { active, previous, overlay, snap, input, hint, blockItem, libraryOpen, openingPresets, paletteOpen, noteFocus, contextMenu, setOverlay, clearOverlay }
 })

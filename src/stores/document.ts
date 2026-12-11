@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import { createEmptyDoc } from '../model/defaults'
-import type { Collection, DocSettings, EntityOf, FloorDocument, LayerId, LayerState } from '../model/types'
+import type { Collection, DocSettings, EntityOf, FloorDocument, LayerId, LayerState, Underlay } from '../model/types'
 import { computeWallOutlines, type WallGraph } from '../geometry/walls'
 import { detectPlanRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
@@ -11,7 +11,7 @@ import { computeAutoAnnotations } from '../model/autodims'
 const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks']
 
 type Records = { [C in Collection]: Record<string, EntityOf<C>> }
-type MetaValues = { name: string; settings: DocSettings; layers: Record<LayerId, LayerState> }
+type MetaValues = { name: string; settings: DocSettings; layers: Record<LayerId, LayerState>; notes: string; underlay: Underlay | null }
 
 /**
  * A transaction groups edits into one undoable history entry. Edits are applied to the
@@ -44,6 +44,10 @@ export const useDocumentStore = defineStore('document', () => {
   const name = shallowRef('Untitled plan')
   const settings = shallowRef<DocSettings>(createEmptyDoc().settings)
   const layers = shallowRef<Record<LayerId, LayerState>>(createEmptyDoc().layers)
+  /** Project-wide notes. */
+  const notes = shallowRef('')
+  /** Scanned plan under the drawing (see Underlay). */
+  const underlay = shallowRef<Underlay | null>(null)
   /** Monotonic change counter; bumps on every write. Watch this for autosave. */
   const revision = ref(0)
   /** Bumps only when nodes or walls change (drives wall outlines / room detection). */
@@ -66,6 +70,8 @@ export const useDocumentStore = defineStore('document', () => {
       if (id === 'name') name.value = value as string
       else if (id === 'settings') settings.value = value as DocSettings
       else if (id === 'layers') layers.value = value as Record<LayerId, LayerState>
+      else if (id === 'notes') notes.value = (value as string | undefined) ?? ''
+      else if (id === 'underlay') underlay.value = (value as Underlay | null | undefined) ?? null
     } else {
       const rec = records[coll] as Record<string, unknown>
       if (value === undefined) delete rec[id]
@@ -75,7 +81,11 @@ export const useDocumentStore = defineStore('document', () => {
     revision.value++
   }
   function rawGet(coll: Collection | 'meta', id: string): unknown {
-    if (coll === 'meta') return id === 'name' ? name.value : id === 'settings' ? settings.value : layers.value
+    if (coll === 'meta') {
+      if (id === 'notes') return notes.value
+      if (id === 'underlay') return underlay.value
+      return id === 'name' ? name.value : id === 'settings' ? settings.value : layers.value
+    }
     return (records[coll] as Record<string, unknown>)[id]
   }
 
@@ -211,6 +221,8 @@ export const useDocumentStore = defineStore('document', () => {
     const d = createEmptyDoc(name.value)
     d.settings = { ...settings.value }
     d.layers = structuredClone(layers.value)
+    if (notes.value) d.notes = notes.value
+    if (underlay.value) d.underlay = underlay.value
     for (const c of COLLECTIONS) (d as unknown as Records)[c] = { ...(records[c] as object) } as never
     return d
   }
@@ -231,6 +243,8 @@ export const useDocumentStore = defineStore('document', () => {
       autoDimLayers: { ...base.settings.autoDimLayers, ...d.settings?.autoDimLayers },
     }
     layers.value = { ...base.layers, ...d.layers }
+    notes.value = typeof d.notes === 'string' ? d.notes : ''
+    underlay.value = d.underlay && typeof d.underlay.src === 'string' ? Object.freeze({ ...d.underlay }) : null
     projectId.value = id
     history.clear()
     revision.value++
@@ -270,6 +284,8 @@ export const useDocumentStore = defineStore('document', () => {
     name,
     settings,
     layers,
+    notes,
+    underlay,
     revision,
     graphRevision,
     projectId,

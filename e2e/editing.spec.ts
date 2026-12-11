@@ -71,14 +71,16 @@ test('box select: window (left to right) vs crossing (right to left); Delete and
   expect((await counts(page)).rooms).toBe(1)
 })
 
-test('furniture: choose Bed from the library, click in the room; Esc leaves the block tool', async ({ page }) => {
+test('furniture: choose Queen bed from the library, click in the room; Esc leaves the block tool', async ({ page }) => {
   await page.getByRole('button', { name: 'Furniture library' }).click()
-  await page.getByRole('dialog', { name: 'Furniture library' }).getByRole('button', { name: 'Bed' }).click()
+  const dlg = page.getByRole('dialog', { name: 'Furniture library' })
+  await dlg.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: 'Bedroom' }).click()
+  await dlg.getByRole('button', { name: 'Queen bed' }).click()
   expect(await activeTool(page)).toBe('block')
   await clickAt(page, { x: 0, y: 0 })
   expect((await counts(page)).blocks).toBe(1)
-  const kind = await ev(page, (s) => (Object.values(s.document.blocks)[0] as { kind: string }).kind)
-  expect(kind).toBe('bed')
+  const b = await ev(page, (s) => Object.values(s.document.blocks)[0] as { kind: string; name: string; width: number })
+  expect(b).toMatchObject({ kind: 'bed', name: 'Queen bed', width: 1600 })
 
   await moveTo(page, { x: 500, y: 500 })
   await page.keyboard.press('Escape')
@@ -86,6 +88,21 @@ test('furniture: choose Bed from the library, click in the room; Esc leaves the 
   await frames(page, 2)
   expect((await counts(page)).blocks).toBe(1)
   expect(await ev(page, (s) => Object.keys(s.tool.overlay).length === 0 || !s.tool.overlay.polys?.length)).toBe(true)
+})
+
+test('furniture library: F opens it, search across categories, Enter picks the first hit', async ({ page }) => {
+  await page.keyboard.press('f')
+  const dlg = page.getByRole('dialog', { name: 'Furniture library' })
+  await expect(dlg).toBeVisible()
+  await expect(dlg.getByRole('searchbox', { name: 'Search furniture' })).toBeFocused()
+  await page.keyboard.type('холодильник')
+  await expect(dlg.getByRole('button', { name: 'American fridge' })).toBeVisible()
+  await expect(dlg.getByRole('button', { name: /^Sofa/ })).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(dlg).toBeHidden()
+  expect(await activeTool(page)).toBe('block')
+  await clickAt(page, { x: 0, y: 0 })
+  expect(await ev(page, (s) => (Object.values(s.document.blocks)[0] as { kind: string }).kind)).toBe('fridge')
 })
 
 test('dimension tool: two points + offset make a dimension; further clicks chain', async ({ page }) => {

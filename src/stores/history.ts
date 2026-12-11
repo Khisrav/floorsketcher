@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, shallowRef } from 'vue'
 import type { Collection } from '../model/types'
 
-export type MetaKey = 'name' | 'settings' | 'layers'
+export type MetaKey = 'name' | 'settings' | 'layers' | 'notes' | 'underlay'
 
 /** One atomic change. `before`/`after` undefined = entity absent. Entities are immutable values. */
 export type Change =

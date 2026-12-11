@@ -94,7 +94,7 @@ but it isn't a workflow. 🔴
 
 | # | Feature | RemPlanner | FloorSketch today | Effort |
 |---|---|---|---|---|
-| 6.1 | **Big categorised catalogue + search** | ~4,000 items: sofas, beds, kitchen units, wardrobes, washing machine, shower tray, basin, toilet, appliances… Left sidebar of category icons. | 7 block kinds (`BlockKind`). | 🟡 per category |
+| 6.1 | **Big categorised catalogue + search** | ~4,000 items: sofas, beds, kitchen units, wardrobes, washing machine, shower tray, basin, toilet, appliances… Left sidebar of category icons. | **Done (2026-12-11):** 116 sized items in 9 categories over 33 drawn kinds (`model/catalog.ts`); category sidebar, search across names, Russian synonyms and sizes (F key). | ✅ (more items = more rows) |
 | 6.2 | **Sockets & switches** | Mount height, auto-grouping into multi-gang frames, up to 3 heights on one vertical line. | None. | 🟡 |
 | 6.3 | **Lighting + switch→light links** | Bendable, recolourable link lines from switches to lights. | None. | 🟡 |
 | 6.4 | **Wiring & cable totals** | Cable lengths calculated automatically. | None. | 🔴 |
@@ -149,11 +149,11 @@ FloorSketch: one plan per document. A workaround is saving several JSON files.
 
 | # | Feature | Effort | Note |
 |---|---|---|---|
-| 11.1 | **Background image underlay** to trace a scanned plan, with scale calibration from two points | 🟡 | Very useful for redrawing a BTI plan |
-| 11.2 | Comments / notes attached to items, plus project-wide notes | 🟢 | |
+| 11.1 | **Background image underlay** to trace a scanned plan, with scale calibration from two points | ✅ | **Done (2026-12-11):** Document panel → Underlay (import, opacity, width, rotation, Calibrate, Move); saved in the project, never printed. Images only (export a PDF page as PNG first). |
+| 11.2 | Comments / notes attached to items, plus project-wide notes | ✅ | **Done (2026-12-11):** Note field on walls, rooms, openings, furniture, dimensions; marker on the plan (hover = text); project notes + clickable list of item notes in the Document panel. Not printed yet. |
 | 11.3 | Inch / imperial units | 🟢 | `Units` = mm / cm / m |
 | 11.4 | Configurable hotkeys | 🟡 | |
-| 11.5 | Context menu on right-click (size, hinge, hide dim, height…) | 🟡 | FloorSketch uses the right panel |
+| 11.5 | Context menu on right-click (size, hinge, hide dim, height…) | ✅ | **Done (2026-12-11):** select tool only (drawing tools keep right-click = finish/reset). |
 | 11.6 | Share link (read-only / edit) | — | **Out of scope**: needs a backend. A static read-only HTML export would be a possible substitute. |
 
 ---

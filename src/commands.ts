@@ -8,6 +8,7 @@ import { useProjectPersistence, documentBounds } from './persistence/project'
 import { deleteSelection, duplicateSelection, mirrorSelection, rotateSelection, selectAllRefs } from './model/edit'
 import { copySelection, paste } from './model/clipboard'
 import type { Units } from './model/types'
+import { patchUnderlay, pickUnderlayFile, removeUnderlay } from './composables/underlay'
 
 export interface Command {
   id: string
@@ -60,6 +61,7 @@ export function useCommands(): Command[] {
       shortcut: t.shortcut?.toUpperCase(),
       run: () => engine.setTool(t.id),
     })),
+    { id: 'tool.library', title: 'Furniture library…', group: 'Tools', shortcut: 'F', run: () => (tools.libraryOpen = true) },
     { id: 'edit.undo', title: 'Undo', group: 'Edit', shortcut: 'Ctrl+Z', run: doc.undo },
     { id: 'edit.redo', title: 'Redo', group: 'Edit', shortcut: 'Ctrl+Shift+Z', run: doc.redo },
     { id: 'edit.delete', title: 'Delete selection', group: 'Edit', shortcut: 'Del', run: () => deleteSelection(doc, sel.items) },
@@ -98,6 +100,17 @@ export function useCommands(): Command[] {
     { id: 'units.mm', title: 'Units: millimetres', group: 'Document', run: setUnits('mm') },
     { id: 'units.cm', title: 'Units: centimetres', group: 'Document', run: setUnits('cm') },
     { id: 'units.m', title: 'Units: metres', group: 'Document', run: setUnits('m') },
+    { id: 'underlay.import', title: 'Underlay: import image…', group: 'Document', run: pickUnderlayFile },
+    { id: 'underlay.calibrate', title: 'Underlay: calibrate scale (two points + length)', group: 'Document', run: () => engine.setTool('underlay-calibrate'), enabled: () => !!doc.underlay },
+    { id: 'underlay.move', title: 'Underlay: move', group: 'Document', run: () => engine.setTool('underlay-move'), enabled: () => !!doc.underlay },
+    {
+      id: 'underlay.toggle',
+      title: 'Underlay: show / hide',
+      group: 'Document',
+      run: () => patchUnderlay('Toggle underlay', { visible: !doc.underlay?.visible }),
+      enabled: () => !!doc.underlay,
+    },
+    { id: 'underlay.remove', title: 'Underlay: remove', group: 'Document', run: removeUnderlay, enabled: () => !!doc.underlay },
     { id: 'file.new', title: 'New project', group: 'File', run: () => void persist.newProject() },
     { id: 'file.open', title: 'Open project file (.json)…', group: 'File', shortcut: 'Ctrl+O', run: pickProjectFile },
     { id: 'file.save', title: 'Save project file (.json)', group: 'File', shortcut: 'Ctrl+S', run: persist.exportFile },

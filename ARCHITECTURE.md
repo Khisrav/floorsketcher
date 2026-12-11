@@ -45,6 +45,17 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   opening height / wall thickness / furniture size tags, and furniture-to-wall clearance for the selection.
   Ids start with `auto-` and are stable, so single dims can be hidden (`DocSettings.hiddenAutoDims`); categories
   are toggled by `DocSettings.autoDimLayers`. Auto dims are selectable as kind `autoDim` (Delete = hide).
+- `blocks.ts` — `blockSymbol(kind, w, d)`: plan symbol of every furniture / fixture kind; the first path is the
+  footprint (the rectangle, or the real outline of round / L-shaped items), drawn filled on canvas and in print.
+- `catalog.ts` — furniture library: `CATEGORIES`, `CATALOG` (named, sized variants of the kinds; a placed block keeps
+  the `name`), `searchCatalog` (every word must match the name, category, English/Russian synonyms or size).
+  The block tool places `tools.blockItem`; the library panel (`BlockLibrary.vue`, F key) sets it.
+- `notes.ts` — item notes (`Notable.note` on walls, rooms / room metadata, openings, blocks, dimensions): `noteOf`,
+  `setNote`, `notedItems`. Project notes are the document meta value `notes`.
+- `underlay.ts` — the scanned-plan underlay (document meta value `underlay`, an image data URL plus placement):
+  transform, corners, `calibrateUnderlay` (scale about the first point), image import with downsampling.
+  Tools `underlay-calibrate` / `underlay-move` (`tools/underlay.ts`); actions in `composables/underlay.ts`.
+  Drawn first in the world group (`UnderlayLayer.vue`); never hit-tested, printed or exported.
 - `defaults.ts` — `createEmptyDoc`, wall thickness presets, furniture block default sizes, layer list.
 
 ## Geometry (`src/geometry`) — pure, unit-tested
@@ -63,7 +74,7 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   // or for drags (live preview, one undo step):
   const tx = doc.begin('Move'); /* on move: */ tx.rollback(); tx.set(...); /* on up: */ tx.commit() // or tx.cancel()
   ```
-  `tx.setMeta('settings' | 'layers' | 'name', value)` for document-level values.
+  `tx.setMeta('settings' | 'layers' | 'name' | 'notes' | 'underlay', value)` for document-level values.
 - `history` — undo/redo stacks of transaction change-sets (`doc.undo()`, `doc.redo()`).
 - `selection` — `items: SelRef[]`, `hover`, `set/add/toggle/clear/has`.
 - `tool` — active tool id, `overlay` (transient tool graphics), `snap` indicator, `input` (dynamic-input buffer), `hint`,
@@ -85,7 +96,9 @@ down/move/up handlers plus optional `onKeyDown`, `acceptsNumeric`/`onNumericInpu
 `vector-effect="non-scaling-stroke"` for hairlines): Walls to demolish → Rooms → Walls (+ columns, boxes) →
 Openings → Blocks → Annotations → Selection. Wall hatching on the canvas uses SVG patterns whose spacing is
 quantised to zoom octaves; print/DXF export clips real hatch lines (`hatchSegments` in `geometry/polygon.ts`).
-Screen-space layers: Grid (below), Handles, Overlay (above).
+Screen-space layers: Grid (below), Notes (markers on noted items), Handles, Overlay (above).
+`ContextMenu.vue`: right-click with the select tool selects the item under the cursor and opens quick fields +
+edit actions (state `tools.contextMenu`; it closes when the selection changes).
 
 ## Persistence
 

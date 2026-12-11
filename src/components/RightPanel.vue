@@ -18,6 +18,10 @@ import DimensionProps from './props/DimensionProps.vue'
 import TextProps from './props/TextProps.vue'
 import BlockProps from './props/BlockProps.vue'
 import AutoDimProps from './props/AutoDimProps.vue'
+import NoteField from './NoteField.vue'
+import UnderlayPanel from './UnderlayPanel.vue'
+import ProjectNotes from './ProjectNotes.vue'
+import { canHaveNote } from '../model/notes'
 
 const sel = useSelectionStore()
 const doc = useDocumentStore()
@@ -84,6 +88,7 @@ function toggleAutoDims() {
   >
     <template v-if="single && EDITORS[single.kind]">
       <component :is="EDITORS[single.kind]" :id="single.id" :key="single.kind + single.id" />
+      <NoteField v-if="canHaveNote(single)" :key="'note' + single.kind + single.id" :item="single" />
       <div class="px-3 pt-3">
         <button class="btn w-full justify-center text-red-600 dark:text-red-400" @click="deleteSelection(doc, sel.items)">
           {{ single.kind === 'autoDim' ? 'Hide' : 'Delete' }}
@@ -170,6 +175,8 @@ function toggleAutoDims() {
         <span class="field-label">Ceiling</span>
         <NumberField :model-value="doc.settings.ceilingHeight" :units="doc.settings.units" :min="1000" @update:model-value="setCeiling" />
       </div>
+      <ProjectNotes />
+      <UnderlayPanel />
     </template>
     <div class="mt-auto border-t border-slate-100 pt-1 dark:border-slate-800">
       <LayersPanel />
