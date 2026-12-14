@@ -16,6 +16,9 @@ import OverlayLayer from './OverlayLayer.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import NotesLayer from './NotesLayer.vue'
 import ContextMenu from './ContextMenu.vue'
+import RoomNameEditor from './RoomNameEditor.vue'
+import { useRoomLabels } from '../../composables/roomLabels'
+import { roomLabelBox } from '../../model/rooms'
 import { useSelectionStore } from '../../stores/selection'
 import ToolOptions from '../ToolOptions.vue'
 
@@ -85,6 +88,24 @@ function onContextMenu(e: MouseEvent) {
   else if (!sel.has(hit)) sel.set([hit])
   tools.contextMenu = { x: p.x, y: p.y, world, selKey: sel.items.map((r) => r.kind + ':' + r.id).join('|') }
 }
+/**
+ * Double-click with the select tool on a room's label or inside the room (not on furniture or other
+ * items in it): rename the room in place.
+ */
+const roomLabels = useRoomLabels()
+function onDblClick(e: MouseEvent) {
+  if (tools.active !== 'select' || view.spaceHeld) return
+  const w = view.toWorld(local(e))
+  const onLabel = roomLabels.value.find((r) => {
+    const b = roomLabelBox(r, r.size)
+    return Math.abs(w.x - r.at.x) <= b.w / 2 && w.y >= r.at.y + b.top && w.y <= r.at.y + b.bottom
+  })
+  const hit = engine.ctx.hitTest(w)
+  const target = onLabel ? { kind: onLabel.kind, id: onLabel.id } : hit && (hit.kind === 'rooms' || hit.kind === 'autoRoom') ? { kind: hit.kind, id: hit.id } : null
+  if (!target) return
+  sel.set([target])
+  tools.roomEdit = target
+}
 function onPointerLeave() {
   view.cursor = null
 }
@@ -129,16 +150,17 @@ onBeforeUnmount(() => ro?.disconnect())
       @pointerleave="onPointerLeave"
       @wheel="onWheel"
       @contextmenu.prevent="onContextMenu"
-      @dblclick.prevent
+      @dblclick.prevent="onDblClick"
     >
       <GridLayer v-if="view.showGrid" />
       <g :transform="worldTransform">
         <UnderlayLayer />
         <WallsLayer v-if="doc.layers.walls.visible" part="demolish" />
-        <RoomsLayer v-if="doc.layers.walls.visible" />
+        <RoomsLayer v-if="doc.layers.walls.visible" part="fills" />
         <WallsLayer v-if="doc.layers.walls.visible" />
         <OpeningsLayer v-if="doc.layers.openings.visible" />
         <BlocksLayer v-if="doc.layers.furniture.visible" />
+        <RoomsLayer v-if="doc.layers.walls.visible" part="labels" />
         <AnnotationsLayer v-if="doc.layers.annotations.visible" />
         <SelectionLayer />
       </g>
@@ -148,6 +170,7 @@ onBeforeUnmount(() => ro?.disconnect())
     </svg>
     <ToolOptions />
     <ContextMenu />
+    <RoomNameEditor />
     <div
       v-if="tools.hint"
       class="pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-slate-900/80 px-3 py-1 text-[12px] text-slate-100 shadow-lg backdrop-blur dark:bg-slate-100/85 dark:text-slate-900"

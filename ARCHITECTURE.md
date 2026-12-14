@@ -41,8 +41,11 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
 - `dimensions.ts` — `dimensionGeometry()` (lines, ticks, labels of a possibly chained dimension).
 - `units.ts` — `formatLength`, `formatArea`, `parseLength` (accepts "2.4m", "2400+150").
 - `autodims.ts` — automatic dimensions and tags, derived on every change and never stored (`doc.autoAnnotations`):
-  overall + axis chains on all four sides, outer-face and room-face chains split at openings, window reveals,
+  overall + axis chains (bottom and right), outer-face and room-face chains split at openings, window reveals,
   opening height / wall thickness / furniture size tags, and furniture-to-wall clearance for the selection.
+  A chain that repeats a parallel one (same stops along the same direction, e.g. the opposite face of a
+  rectangular room) is dropped (`sameMeasure` / `dropRepeats`). `wallStartClearance` gives the wall tool's
+  distances to the nearest walls before the first click.
   Ids start with `auto-` and are stable, so single dims can be hidden (`DocSettings.hiddenAutoDims`); categories
   are toggled by `DocSettings.autoDimLayers`. Auto dims are selectable as kind `autoDim` (Delete = hide).
 - `blocks.ts` — `blockSymbol(kind, w, d)`: plan symbol of every furniture / fixture kind; the first path is the

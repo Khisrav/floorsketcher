@@ -72,7 +72,7 @@ const m2 = (v: number) => formatArea(v)
     <div class="panel-title">Room</div>
     <div class="field">
       <span class="field-label">Name</span>
-      <input class="input" type="text" :value="name" @change="setName(($event.target as HTMLInputElement).value)" />
+      <input class="input" type="text" list="room-name-suggestions" title="Name (double-click the room on the plan or press F2 to rename it there)" :value="name" @change="setName(($event.target as HTMLInputElement).value)" />
     </div>
     <div class="field">
       <span class="field-label">Type</span>

@@ -73,7 +73,7 @@ function drawScene(s: Scene, scale: number): string {
   const out: string[] = []
   const font = 'font-family="Arial, Helvetica, sans-serif"'
 
-  // room fills, then walls to demolish (beneath the labels of the rooms they run through), then labels
+  // room fills here; their labels go above the walls and furniture (further down)
   const roomFills: string[] = []
   const roomLabels: string[] = []
   for (const r of s.rooms) {
@@ -103,7 +103,6 @@ function drawScene(s: Scene, scale: number): string {
   }
   for (const g of WALL_GROUPS) {
     const ws = byGroup[g]
-    if (g === 'partition' && roomLabels.length) out.push('<g class="room-labels">', ...roomLabels, '</g>')
     if (!ws.length) continue
     const d = ws.map((w) => pathOf(w.polygon)).join('')
     const c = WALL_FILL[g]
@@ -164,6 +163,8 @@ function drawScene(s: Scene, scale: number): string {
     }
     out.push('</g>')
   }
+
+  if (roomLabels.length) out.push('<g class="room-labels">', ...roomLabels, '</g>')
 
   // dimensions + notes
   if (s.dimensions.length || s.texts.length || s.tags.length) {

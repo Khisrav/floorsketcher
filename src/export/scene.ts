@@ -4,7 +4,7 @@ import type { Block, FloorDocument, Id, LayerId, RoomType, Vec2 } from '../model
 import { computeWallOutlines } from '../geometry/walls'
 import { detectPlanRooms } from '../geometry/rooms'
 import { polygonBounds, signedArea } from '../geometry/polygon'
-import { allRooms, labelSizes, roomLabel } from '../model/rooms'
+import { ROOM_LABEL_MARGIN, allRooms, labelObstacles, labelSizes, placeRoomLabel, roomLabel, roomLabelBox } from '../model/rooms'
 import { openingSymbol, type OpeningSymbol } from '../model/openings'
 import { blockCorners, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
 import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../model/dimensions'
@@ -96,17 +96,21 @@ export function buildScene(doc: FloorDocument): Scene {
         .map((b) => ({ kind: b.kind as SceneStructure['kind'], polygon: blockCorners(b) }))
     : []
 
+  const obstacles = labelObstacles(doc.blocks, visible.furniture)
+  const labelMargin = settings.autoDimensions && settings.autoDimLayers.interior && visible.annotations ? ROOM_LABEL_MARGIN : 0
   const rooms: SceneRoom[] = visible.walls
     ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms, settings }).map((r) => {
         const l = roomLabel(r.name, r.area, showH ? { value: r.height, units } : undefined, { value: r.floorLevel, units })
+        const size = labelSizes(l.name, l.area, r.polygon, l.height)
         return {
           type: r.type,
           name: l.name,
           areaText: l.area,
           heightText: l.height,
           polygon: r.polygon,
-          at: r.labelAt,
-          size: labelSizes(l.name, l.area, r.polygon, l.height),
+          // off the furniture, as on the canvas
+          at: placeRoomLabel(r.polygon, r.labelAt, roomLabelBox(l, size), obstacles, labelMargin).at,
+          size,
         }
       })
     : []

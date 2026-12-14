@@ -79,13 +79,13 @@ export function visibleAutoAnnotations(a: AutoAnnotations, visible: (l: LayerId)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Overall dimensions (plan bbox) on all four sides
+// Overall dimensions (plan bbox)
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Overall size of the plan's outer wall faces on all four sides, plus chains through the wall-node
- * (axis) positions between the bbox edges on the near row. Bottom/right keep the historical ids
- * `auto-h`, `auto-h-chain`, `auto-v`, `auto-v-chain`; top/left use `auto-ht*` / `auto-vl*`.
+ * Overall size of the plan's outer wall faces on the bottom and right sides, plus chains through the
+ * wall-node (axis) positions between the bbox edges on the near row. The opposite sides would repeat
+ * exactly the same numbers, so they are left out. Ids: `auto-h`, `auto-h-chain`, `auto-v`, `auto-v-chain`.
  */
 export function computeAutoDimensions(
   graph: WallGraph,
@@ -114,17 +114,62 @@ export function computeAutoDimensions(
   const xs = inner(nodes.map((n) => n.x), minX, maxX)
   const ys = inner(nodes.map((n) => n.y), minY, maxY)
   const P = (x: number, y: number): Vec2 => ({ x, y })
-  // horizontal dims: the normal points down (+y), so bottom = +offset, top = -offset
-  for (const [id, y, sgn] of [['auto-h', maxY, 1], ['auto-ht', minY, -1]] as const) {
-    if (xs.length) out.push({ id: id + '-chain', kind: 'horizontal', points: [minX, ...xs, maxX].map((x) => P(x, y)), offset: sgn * near })
-    out.push({ id, kind: 'horizontal', points: [P(minX, y), P(maxX, y)], offset: sgn * far })
-  }
-  // vertical dims: the normal points left (-x), so right = -offset, left = +offset
-  for (const [id, x, sgn] of [['auto-v', maxX, -1], ['auto-vl', minX, 1]] as const) {
-    if (ys.length) out.push({ id: id + '-chain', kind: 'vertical', points: [minY, ...ys, maxY].map((y) => P(x, y)), offset: sgn * near })
-    out.push({ id, kind: 'vertical', points: [P(x, minY), P(x, maxY)], offset: sgn * far })
-  }
+  // horizontal dims: the normal points down (+y), so a positive offset puts them below the plan
+  if (xs.length) out.push({ id: 'auto-h-chain', kind: 'horizontal', points: [minX, ...xs, maxX].map((x) => P(x, maxY)), offset: near })
+  out.push({ id: 'auto-h', kind: 'horizontal', points: [P(minX, maxY), P(maxX, maxY)], offset: far })
+  // vertical dims: the normal points left (-x), so a negative offset puts them right of the plan
+  if (ys.length) out.push({ id: 'auto-v-chain', kind: 'vertical', points: [minY, ...ys, maxY].map((y) => P(maxX, y)), offset: -near })
+  out.push({ id: 'auto-v', kind: 'vertical', points: [P(maxX, minY), P(maxX, maxY)], offset: -far })
   return out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Redundancy: parallel dimensions that measure the same span with the same stops
+// ---------------------------------------------------------------------------------------------
+
+/** Measuring direction of a dimension, oriented canonically (x > 0, or x = 0 and y > 0). */
+function measureDir(d: Dimension): Vec2 | null {
+  if (d.kind === 'horizontal') return { x: 1, y: 0 }
+  if (d.kind === 'vertical') return { x: 0, y: 1 }
+  const v = sub(d.points[d.points.length - 1], d.points[0])
+  if (Math.hypot(v.x, v.y) < 1e-9) return null
+  const u = norm(v)
+  return u.x > 1e-9 || (Math.abs(u.x) <= 1e-9 && u.y > 0) ? u : scale(u, -1)
+}
+
+/**
+ * Whether two dimensions say the same thing: parallel, and their points fall on the same positions
+ * along that direction (so one is the other moved sideways, e.g. the two opposite faces of a rectangle).
+ */
+export function sameMeasure(a: Dimension, b: Dimension): boolean {
+  if (a.points.length !== b.points.length) return false
+  const da = measureDir(a)
+  const db = measureDir(b)
+  if (!da || !db || Math.abs(da.x * db.y - da.y * db.x) > 1e-4) return false
+  const ta = a.points.map((p) => dot(p, da)).sort((x, y) => x - y)
+  const tb = b.points.map((p) => dot(p, da)).sort((x, y) => x - y)
+  return ta.every((t, i) => Math.abs(t - tb[i]) < 1)
+}
+
+/**
+ * Drop dimensions that repeat another one (see sameMeasure), and any that repeat one of `already`.
+ * Of a repeating pair the one further down (horizontal) / further right (vertical) is kept, matching
+ * the side the overall dimensions are on.
+ */
+function dropRepeats(list: Dimension[], already: Dimension[] = []): Dimension[] {
+  const rank = (d: Dimension) => {
+    const u = measureDir(d) ?? { x: 1, y: 0 }
+    const m = scale(add(d.points[0], d.points[d.points.length - 1]), 0.5)
+    return Math.abs(u.x) >= Math.abs(u.y) ? m.y : m.x
+  }
+  const kept: Dimension[] = []
+  for (const d of [...list].sort((a, b) => rank(b) - rank(a))) {
+    if (already.some((x) => sameMeasure(d, x)) || kept.some((x) => sameMeasure(d, x))) continue
+    kept.push(d)
+  }
+  // keep the original order (stable ids / rendering order)
+  const ok = new Set(kept)
+  return list.filter((d) => ok.has(d))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -316,6 +361,7 @@ function simplify(pts: Vec2[]): Vec2[] {
 function roomDims(src: AutoSource): Dimension[] {
   const out: Dimension[] = []
   for (const room of src.detectedRooms) {
+    const dims: Dimension[] = []
     const poly = simplify(room.innerPolygon)
     if (poly.length < 3) continue
     const walls = new Set(room.wallIds)
@@ -342,13 +388,15 @@ function roomDims(src: AutoSource): Dimension[] {
       const m = scale(add(p, q), 0.5)
       const inward = pointInPolygon(add(m, scale(perp(dir), 20)), room.innerPolygon) ? 1 : -1
       const onEdge = corners.filter((c) => lineDist(c, p, dir) < 1)
-      out.push({
+      dims.push({
         id: `auto-room:${room.key}:${i}`,
         kind: 'aligned',
         points: [p, ...sortedInside(p, dir, L, onEdge), q],
         offset: inward * AUTO_ROOM_OFFSET,
       })
     }
+    // the opposite face of a rectangular room repeats the same numbers: dimension it once
+    out.push(...dropRepeats(dims))
   }
   return out
 }
@@ -513,6 +561,60 @@ export function furnitureClearanceDims(b: Block, outlines: Map<Id, WallOutline>)
   return out
 }
 
+/** Nearest wall-face hit of the ray o + t*u (t > 0.5 mm), skipping the outline `skip`; Infinity if none. */
+function nearestWallHit(o: Vec2, u: Vec2, outlines: Map<Id, WallOutline>, skip: Id | null = null): number {
+  let best = Infinity
+  for (const ol of outlines.values()) {
+    if (ol.wallId === skip) continue
+    const pts = ol.polygon
+    for (let i = 0; i < pts.length; i++) {
+      const t = rayHit(o, u, pts[i], pts[(i + 1) % pts.length])
+      if (t !== null && t > 0.5 && t < best) best = t
+    }
+  }
+  return best
+}
+
+/**
+ * Distances from a point (where a new wall would start) to the nearest walls, as at most two
+ * segments from -> to:
+ * - in free space, to the nearest wall face horizontally and the nearest one vertically;
+ * - on a straight wall, along that wall to the nearest wall in each direction, measured on the face
+ *   on the cursor's side (`raw`, the unsnapped cursor), i.e. where the new wall's face would sit.
+ */
+export function wallStartClearance(p: Vec2, raw: Vec2, graph: WallGraph, outlines: Map<Id, WallOutline>): { from: Vec2; to: Vec2 }[] {
+  const host = hitWallOutline(outlines, p)
+  const w = host ? graph.walls[host] : null
+  const A = w ? graph.nodes[w.a] : null
+  const B = w ? graph.nodes[w.b] : null
+  if (w && A && B && !outlines.get(w.id)?.arc && dist(A, B) > 1) {
+    const d = norm(sub(B, A))
+    const n = perp(d)
+    const c = dot(sub(p, A), n) // signed offset of p from the centre line
+    const pref = Math.sign(dot(sub(raw, A), n)) || 1
+    const along = (s: number) => {
+      // just outside the face on side s, level with p
+      const o = add(p, scale(n, s * (w.thickness / 2 + 0.5) - c))
+      return [d, scale(d, -1)]
+        .map((u) => ({ u, t: nearestWallHit(o, u, outlines, host) }))
+        .filter((h) => isFinite(h.t))
+        .map((h) => ({ from: o, to: add(o, scale(h.u, h.t)) }))
+    }
+    const mine = along(pref)
+    return mine.length ? mine : along(-pref)
+  }
+  const out: { from: Vec2; to: Vec2 }[] = []
+  for (const axis of [{ x: 1, y: 0 }, { x: 0, y: 1 }]) {
+    let best: { u: Vec2; t: number } | null = null
+    for (const u of [axis, scale(axis, -1)]) {
+      const t = nearestWallHit(p, u, outlines, host)
+      if (isFinite(t) && (!best || t < best.t)) best = { u, t }
+    }
+    if (best) out.push({ from: p, to: add(p, scale(best.u, best.t)) })
+  }
+  return out
+}
+
 /** Ray o + t*u against segment ab: t, or null. */
 function rayHit(o: Vec2, u: Vec2, a: Vec2, b: Vec2): number | null {
   const e = sub(b, a)
@@ -536,18 +638,8 @@ export function computeAutoAnnotations(src: AutoSource): AutoAnnotations {
     ? computeAutoDimensions(src.graph, src.outlines, AUTO_DIM_OFFSET_NEAR + (on.exterior ? OVERALL_SHIFT : 0), AUTO_DIM_OFFSET_FAR + (on.exterior ? OVERALL_SHIFT : 0))
     : []
   out.dims.push(...overall)
-  if (on.exterior) {
-    // an unbroken outer-face chain along a whole side of the plan only repeats the overall size there
-    const totals = overall.filter((d) => !d.id.endsWith('-chain'))
-    const repeats = (d: Dimension) =>
-      d.points.length === 2 &&
-      totals.some((t) => {
-        const [p, q] = t.points
-        const [a, b] = d.points
-        return (dist(a, p) < 1 && dist(b, q) < 1) || (dist(a, q) < 1 && dist(b, p) < 1)
-      })
-    out.dims.push(...exteriorDims(src).filter((d) => !repeats(d)))
-  }
+  // an outer-face chain that only repeats the overall size (or another outer face) is left out
+  if (on.exterior) out.dims.push(...dropRepeats(exteriorDims(src), overall))
   if (on.interior) out.dims.push(...roomDims(src))
   if (on.openings) openingAnnotations(src, out)
   if (on.thickness) thicknessTags(src, out.tags)

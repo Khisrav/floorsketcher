@@ -5,6 +5,7 @@ import { add, angle, deg, dist, fromAngle, norm, perp, rad, scale, sub } from '.
 import { addWall, type PointRef } from '../model/ops'
 import { formatLength } from '../model/units'
 import { WALL_THICKNESS } from '../model/defaults'
+import { wallStartClearance } from '../model/autodims'
 
 /**
  * Wall tool: click to start, click to add each segment (polyline). Typing a number while
@@ -62,6 +63,16 @@ export const wallTool: ToolDef = {
         })
       }
       if (start) o.points!.push(start.point)
+      else if (end) {
+        // before the first click: distances to the nearest walls, to place the start exactly
+        const units = ctx.doc.settings.units
+        for (const c of wallStartClearance(end, lastCursor ?? end, ctx.doc.graph, ctx.doc.outlines)) {
+          const L = dist(c.from, c.to)
+          if (L < 1) continue
+          o.lines!.push({ a: c.from, b: c.to, kind: 'measure' })
+          o.labels!.push({ at: scale(add(c.from, c.to), 0.5), text: formatLength(L, units) })
+        }
+      }
       if (lastSnap?.guide) o.lines!.push({ ...lastSnap.guide, kind: 'guide' })
       ctx.tools.setOverlay(o)
     }

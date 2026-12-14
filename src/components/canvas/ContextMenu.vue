@@ -75,7 +75,7 @@ function autoDimCategory(id: string): keyof AutoDimLayers | null {
   if (id.startsWith('auto-ext:')) return 'exterior'
   if (id.startsWith('auto-room:')) return 'interior'
   if (id.startsWith('auto-reveal:')) return 'openings'
-  if (/^auto-(h|ht|v|vl)\b/.test(id)) return 'overall'
+  if (/^auto-(h|v)\b/.test(id)) return 'overall'
   return null
 }
 const CATEGORY_LABEL: Record<keyof AutoDimLayers, string> = {
@@ -290,6 +290,7 @@ onBeforeUnmount(() => listen(false))
         <span class="w-16 shrink-0">Name</span>
         <input
           class="input"
+          list="room-name-suggestions"
           :value="room.own.name"
           :placeholder="title"
           @change="patchRoom('Rename room', { name: ($event.target as HTMLInputElement).value.trim() || (room.ref.kind === 'rooms' ? 'Room' : '') })"

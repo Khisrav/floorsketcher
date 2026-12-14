@@ -402,3 +402,19 @@ export function dropNode(tx: Tx, doc: DocumentStore, nodeId: Id, target: DropTar
   mergeNodes(tx, g, nodeId, into, doc.openings)
   return into
 }
+
+/**
+ * Name a room (drawn or detected). An empty name gives a detected room its automatic "Room N" back;
+ * a drawn room falls back to "Room".
+ */
+export function renameRoom(doc: DocumentStore, ref: SelRef, name: string) {
+  const n = name.trim()
+  if (ref.kind === 'rooms') {
+    const r = doc.rooms[ref.id]
+    if (r && r.name !== (n || 'Room')) doc.transact('Rename room', (tx) => tx.patch('rooms', ref.id, { name: n || 'Room' }))
+  } else if (ref.kind === 'autoRoom') {
+    if (!doc.detectedRooms.some((r) => r.key === ref.id)) return
+    const cur = doc.roomMeta[ref.id] ?? { name: '' }
+    if ((cur.name ?? '') !== n) doc.transact('Rename room', (tx) => tx.set('roomMeta', ref.id, { ...cur, name: n }))
+  }
+}

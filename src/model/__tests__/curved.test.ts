@@ -129,8 +129,8 @@ describe('curved walls in the document', () => {
     expect(tag.text).toBe(`R ${Math.round(arc.radius)}  L ${Math.round(arc.length)}`)
     // outside the bulge
     expect(tag.center.y).toBeLessThan(-1100)
-    // the room's face dims: the 3 straight faces only
-    expect(a.dims.filter((d) => d.id.startsWith('auto-room:'))).toHaveLength(3)
+    // the room's face dims: the straight faces only (the left and right one repeat each other -> one)
+    expect(a.dims.filter((d) => d.id.startsWith('auto-room:'))).toHaveLength(2)
     // no outer-face chain along the curved wall
     expect(a.dims.filter((d) => d.id.startsWith(`auto-ext:${top}:`))).toHaveLength(0)
   })

@@ -113,6 +113,15 @@ export function useKeyboard() {
       deleteSelection(doc, sel.items)
       return
     }
+    // F2: rename the selected room in place
+    if (e.key === 'F2') {
+      const r = sel.items.length === 1 ? sel.items[0] : null
+      if (r && (r.kind === 'rooms' || r.kind === 'autoRoom')) {
+        e.preventDefault()
+        tools.roomEdit = { kind: r.kind, id: r.id }
+      }
+      return
+    }
     if (e.key === 'F3') { e.preventDefault(); view.snapEnabled = !view.snapEnabled; return }
     if (e.shiftKey && (e.code === 'Digit1')) { view.fitBounds(documentBounds(doc.snapshot())); return }
     if (e.shiftKey && (e.code === 'Digit0')) { view.setZoomPercent(100); return }

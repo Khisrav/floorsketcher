@@ -11,6 +11,7 @@ import {
   mirrorSelection,
   moveSelection,
   nudgeSelection,
+  renameRoom,
   rotateSelection,
   selectAllRefs,
 } from '../edit'
@@ -204,5 +205,34 @@ describe('box selection', () => {
     const win = queryRect(doc, { x: -500, y: -500 }, { x: 9000, y: 3500 }, 'window')
     expect(win.some((r) => r.kind === 'blocks')).toBe(false)
     expect(selectAllRefs(doc).some((r) => r.kind === 'blocks')).toBe(false)
+  })
+})
+
+describe('renameRoom', () => {
+  let doc: DocumentStore
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    doc = useDocumentStore()
+    doc.load(plan(), 'p')
+  })
+
+  it('names a detected room, keeps its other settings, and clears back to automatic', () => {
+    const key = doc.detectedRooms[0].key
+    doc.transact('h', (tx) => tx.set('roomMeta', key, { name: '', height: 3000 }))
+    renameRoom(doc, { kind: 'autoRoom', id: key }, '  Kitchen ')
+    expect(doc.roomMeta[key]).toEqual({ name: 'Kitchen', height: 3000 })
+    renameRoom(doc, { kind: 'autoRoom', id: key }, '')
+    expect(doc.roomMeta[key].name).toBe('')
+  })
+
+  it('names a drawn room ("Room" when emptied); an unchanged name adds no undo step', () => {
+    doc.transact('r', (tx) => tx.set('rooms', 'r1', { id: 'r1', name: 'Room', points: [{ x: 0, y: 0 }, { x: 1000, y: 0 }, { x: 1000, y: 1000 }] }))
+    renameRoom(doc, { kind: 'rooms', id: 'r1' }, 'Bathroom')
+    expect(doc.rooms.r1.name).toBe('Bathroom')
+    const rev = doc.revision
+    renameRoom(doc, { kind: 'rooms', id: 'r1' }, 'Bathroom')
+    expect(doc.revision).toBe(rev)
+    renameRoom(doc, { kind: 'rooms', id: 'r1' }, ' ')
+    expect(doc.rooms.r1.name).toBe('Room')
   })
 })

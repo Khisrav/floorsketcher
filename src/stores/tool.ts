@@ -49,6 +49,8 @@ export const useToolStore = defineStore('tool', () => {
   const contextMenu = ref<{ x: number; y: number; world: { x: number; y: number }; selKey: string } | null>(null)
   /** Bumped to ask the properties panel to focus the selected item's note field. */
   const noteFocus = ref(0)
+  /** Room whose name is being edited in place on the canvas (double-click / F2). */
+  const roomEdit = ref<{ kind: 'rooms' | 'autoRoom'; id: string } | null>(null)
 
   function setOverlay(o: Overlay) {
     overlay.value = o
@@ -58,5 +60,5 @@ export const useToolStore = defineStore('tool', () => {
     snap.value = null
   }
 
-  return { active, previous, overlay, snap, input, hint, blockItem, libraryOpen, openingPresets, paletteOpen, noteFocus, contextMenu, setOverlay, clearOverlay }
+  return { active, previous, overlay, snap, input, hint, blockItem, libraryOpen, openingPresets, paletteOpen, noteFocus, roomEdit, contextMenu, setOverlay, clearOverlay }
 })
