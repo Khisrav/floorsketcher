@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useToolStore } from '../stores/tool'
-import { useCommands, type Command } from '../commands'
+import { commandKeys, useCommands, type Command } from '../commands'
+import { formatChord } from '../keys'
 
 const tools = useToolStore()
 const query = ref('')
@@ -40,7 +41,7 @@ function score(text: string, q: string): number {
 
 const results = computed(() =>
   commands
-    .filter((c) => c.enabled?.() !== false)
+    .filter((c) => !c.hidden && c.enabled?.() !== false)
     .map((c) => ({ c, s: score(c.title + ' ' + c.group, query.value) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s)
@@ -101,7 +102,9 @@ function onKey(e: KeyboardEvent) {
           <span>
             <span class="mr-2 text-[11px] text-slate-400">{{ c.group }}</span>{{ c.title }}
           </span>
-          <span v-if="c.shortcut" class="kbd">{{ c.shortcut }}</span>
+          <span class="flex gap-1">
+            <span v-for="k in commandKeys(c)" :key="k" class="kbd">{{ formatChord(k) }}</span>
+          </span>
         </li>
         <li v-if="!results.length" class="px-3 py-6 text-center text-slate-400">No matching commands</li>
       </ul>

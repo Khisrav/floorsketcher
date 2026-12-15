@@ -17,7 +17,7 @@ const HINT = 'Click points · type a length + Enter · Shift = 45° lock · clic
 export const roomPolyTool: ToolDef = {
   id: 'room-poly',
   label: 'Room (polygon)',
-  shortcut: undefined,
+  shortcut: 'Shift+R',
   icon: 'M4 18l3-12 10 2 3 10z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

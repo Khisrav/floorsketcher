@@ -5,6 +5,7 @@ import { TOOLS } from '../tools/registry'
 import { useToolStore } from '../stores/tool'
 import { useToolEngine } from '../tools/engine'
 import BlockLibrary from './BlockLibrary.vue'
+import { keyLabel } from '../commands'
 
 const tools = useToolStore()
 const engine = useToolEngine()
@@ -34,7 +35,7 @@ const visible = computed(() => TOOLS.filter((t) => !t.hidden))
           class="pointer-events-none absolute left-11 z-50 hidden items-center gap-2 rounded-md bg-slate-900 px-2 py-1 text-[12px] whitespace-nowrap text-white shadow-lg group-hover:flex dark:bg-slate-100 dark:text-slate-900"
         >
           {{ t.label }}
-          <span v-if="t.shortcut" class="rounded bg-white/15 px-1 font-mono text-[10px] dark:bg-black/10">{{ t.shortcut.toUpperCase() }}</span>
+          <span v-if="keyLabel('tool.' + t.id)" class="rounded bg-white/15 px-1 font-mono text-[10px] dark:bg-black/10">{{ keyLabel('tool.' + t.id) }}</span>
         </span>
       </button>
     </template>

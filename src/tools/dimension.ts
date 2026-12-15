@@ -19,7 +19,7 @@ const HINT =
 export const dimensionTool: ToolDef = {
   id: 'dimension',
   label: 'Dimension',
-  shortcut: 'i',
+  shortcut: 'I',
   icon: 'M4 8v8M20 8v8M4 12h16M7 10l-3 2 3 2M17 10l3 2-3 2',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

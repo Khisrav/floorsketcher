@@ -283,7 +283,7 @@ function createEngine() {
 
   // Abort in-progress operations if the document is replaced (load/new).
   watch(
-    () => doc.projectId,
+    () => [doc.projectId, doc.levelRevision],
     () => {
       for (const t of instances.values()) t.onCancel?.()
       tools.clearOverlay()

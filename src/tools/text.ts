@@ -7,7 +7,7 @@ import { TEXT_DEFAULT_SIZE } from '../model/dimensions'
 export const textTool: ToolDef = {
   id: 'text',
   label: 'Text',
-  shortcut: 't',
+  shortcut: 'T',
   icon: 'M5 5h14M12 5v14M9 19h6',
   hint: 'Click to place text · click an existing text to edit · Enter commits, Esc cancels',
   create(ctx: ToolContext): ToolInstance {

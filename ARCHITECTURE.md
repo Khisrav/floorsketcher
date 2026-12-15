@@ -61,6 +61,29 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   Drawn first in the world group (`UnderlayLayer.vue`); never hit-tested, printed or exported.
 - `defaults.ts` — `createEmptyDoc`, wall thickness presets, furniture block default sizes, layer list.
 
+## Project (`src/model/project.ts`)
+
+A `Project` (spec section 4, schema version 2) holds plan `variants`, each with `levels`; each `Level` holds
+one `plan` (the entity collections plus its underlay), its kind, elevation and ceiling height. Project-wide:
+name, notes, settings (`ProjectSettings` = `DocSettings` + currency and area factors), layers, price book,
+custom items, components and `assets` (images by id, kept out of undo history). The editor works on one level
+at a time: the document store keeps that level in its reactive collections and the others in `doc.variants`.
+`doc.switchLevel`, `addLevel` (empty or full copy, new ids via `clonePlanWithNewIds`), `removeLevel`,
+`addVariant`, `removeVariant` manage the tree. `doc.snapshot()` still returns the open level as a
+single-plan `FloorDocument` (export, bounds, tests); `doc.projectSnapshot()` / `doc.loadProject()` handle the
+whole project, and `doc.load(FloorDocument)` wraps a single plan into a one-level project.
+
+Groups (`Group`, `doc.groups`) and `groupId` on entities are in the model; grouping behaviour comes in stage 3.
+
+## Commands and keys (`src/commands.ts`, `src/keys.ts`)
+
+Every action is a `Command` (id, title, group, default `keys`, `enabled`, `run`). The keyboard
+(`composables/useKeyboard.ts`), the command palette, toolbar tooltips and the context menu all read it; use
+`keyLabel(commandId)` to show a key. Chords are matched by physical key (`KeyboardEvent.code`, e.g.
+`Ctrl+Shift+KeyZ`) so they work on a Russian layout. User overrides live in `keyOverrides` (localStorage);
+`commandKeys`, `keyConflicts`, `setKeys`, `resetKeys`, `exportKeymap` / `importKeymap` are ready for the
+settings page. The active tool still sees keys first (`engine.key`). Tool default keys are `ToolDef.shortcut`.
+
 ## Geometry (`src/geometry`) — pure, unit-tested
 
 `vec.ts`, `polygon.ts`, `walls.ts` (mitered wall outlines, hit tests, crossings), `rooms.ts` (face detection),
@@ -105,5 +128,10 @@ edit actions (state `tools.contextMenu`; it closes when the selection changes).
 
 ## Persistence
 
-`persistence/project.ts`: debounced autosave of `doc.snapshot()` to IndexedDB (`persistence/idb.ts`), restore on
-start, JSON project file import/export.
+`persistence/project.ts`: autosave of `doc.projectSnapshot()` to IndexedDB (`persistence/idb.ts`, stores
+`projects` and `history`) one second after the last change, with `state` ('saving' / 'saved' / 'error') shown in
+the status bar; the last 200 undo and redo steps are saved too and restored on start (history entries carry
+the level they were made on). Project list: open, duplicate, delete, size. Files: `.fplan` (`persistence/fplan.ts`,
+a zip of `project.json` plus `assets/`), and FloorSketch `.json` on import. Everything read is validated and
+migrated by `parseProjectJson` (`persistence/schema.ts`, zod), which names the problem and throws
+`ProjectFileError` before anything is loaded.

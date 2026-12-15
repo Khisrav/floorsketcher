@@ -4,7 +4,7 @@ import { useDocumentStore, type DocumentStore } from '../../stores/document'
 import { createEmptyDoc } from '../defaults'
 import { calibrateUnderlay, placeUnderlay, underlayCorners, underlayToWorld } from '../underlay'
 import { itemLabel, noteOf, notedItems, setNote } from '../notes'
-import { parseProject, serializeProject } from '../../persistence/project'
+import { parseProjectJson } from '../../persistence/schema'
 import type { FloorDocument } from '../types'
 
 function square(): FloorDocument {
@@ -75,16 +75,18 @@ describe('notes and underlay in the document', () => {
   })
 
   it('keeps project notes and the underlay through save / load and undo', () => {
-    const u = placeUnderlay('data:image/png;base64,AAAA', 100, 50, { x: 0, y: 0 }, 5000)
+    const assetId = doc.addAsset('data:image/png;base64,AAAA')
+    const u = placeUnderlay(assetId, 100, 50, { x: 0, y: 0 }, 5000)
     doc.transact('notes', (tx) => tx.setMeta('notes', 'Budget 1.2M'))
     doc.transact('underlay', (tx) => tx.setMeta('underlay', u))
-    const again = parseProject(JSON.parse(serializeProject(doc.snapshot())))
+    const again = parseProjectJson(JSON.parse(JSON.stringify(doc.projectSnapshot())))
     expect(again.notes).toBe('Budget 1.2M')
-    expect(again.underlay).toEqual(u)
+    expect(again.variants[0].levels[0].plan.underlay).toEqual(u)
+    expect(again.assets[assetId]).toBe('data:image/png;base64,AAAA')
     doc.undo()
     expect(doc.underlay).toBeNull()
     expect(doc.snapshot().underlay).toBeUndefined()
-    doc.load(again)
+    doc.loadProject(again)
     expect(doc.underlay).toEqual(u)
     expect(doc.notes).toBe('Budget 1.2M')
     doc.load(createEmptyDoc())

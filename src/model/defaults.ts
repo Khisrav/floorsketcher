@@ -168,5 +168,6 @@ export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {
     dimensions: {},
     texts: {},
     blocks: {},
+    groups: {},
   }
 }

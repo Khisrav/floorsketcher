@@ -18,7 +18,7 @@ const HINT_2 = 'Click opposite corner · type width + Enter, then height + Enter
 export const roomRectTool: ToolDef = {
   id: 'room-rect',
   label: 'Room (rectangle)',
-  shortcut: 'r',
+  shortcut: 'R',
   icon: 'M4 5h16v14H4z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

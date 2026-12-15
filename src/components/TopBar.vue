@@ -7,7 +7,7 @@ import { useHistoryStore } from '../stores/history'
 import { useViewStore } from '../stores/view'
 import { useToolStore } from '../stores/tool'
 import { useProjectPersistence } from '../persistence/project'
-import { exportActions, pickProjectFile } from '../commands'
+import { exportActions, keyLabel, pickProjectFile } from '../commands'
 
 const doc = useDocumentStore()
 const history = useHistoryStore()
@@ -16,7 +16,7 @@ const tools = useToolStore()
 const persist = useProjectPersistence()
 
 const menu = ref<'project' | 'export' | null>(null)
-const projects = ref<{ id: string; name: string; updatedAt: number }[]>([])
+const projects = ref<{ id: string; name: string; updatedAt: number; size?: number }[]>([])
 const nameDraft = ref('')
 const editingName = ref(false)
 
@@ -48,6 +48,11 @@ async function removeProject(id: string) {
   await persist.deleteStored(id)
   projects.value = await persist.listStored()
 }
+async function duplicateProject(id: string) {
+  await persist.duplicateStored(id)
+  projects.value = await persist.listStored()
+}
+const kb = (n?: number) => (n ? (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`) : '')
 const ago = (t: number) => {
   const s = (Date.now() - t) / 1000
   if (s < 60) return 'just now'
@@ -87,10 +92,10 @@ const ago = (t: number) => {
       <div v-if="menu === 'project'" class="menu top-10 left-0 w-72">
         <button class="menu-item" @click="persist.newProject(); close()">New project</button>
         <button class="menu-item" @click="pickProjectFile(); close()">
-          Open file… <span class="kbd">Ctrl O</span>
+          Open file… <span class="kbd">{{ keyLabel('file.open') }}</span>
         </button>
         <button class="menu-item" @click="persist.exportFile(); close()">
-          Save as file (.json) <span class="kbd">Ctrl S</span>
+          Save as file (.fplan) <span class="kbd">{{ keyLabel('file.save') }}</span>
         </button>
         <div v-if="projects.length" class="mt-1 border-t border-slate-100 pt-1 dark:border-slate-800">
           <div class="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase">On this device</div>
@@ -101,7 +106,10 @@ const ago = (t: number) => {
               @click="persist.openStored(p.id); close()"
             >
               <span class="truncate">{{ p.name }}</span>
-              <span class="text-[11px] text-slate-400">{{ ago(p.updatedAt) }}</span>
+              <span class="text-[11px] whitespace-nowrap text-slate-400">{{ ago(p.updatedAt) }}<template v-if="p.size"> · {{ kb(p.size) }}</template></span>
+            </button>
+            <button class="btn-icon h-7 w-7 opacity-0 group-hover:opacity-100" title="Duplicate" @click="duplicateProject(p.id)">
+              <Icon :d="ICONS.copy" :size="14" />
             </button>
             <button
               v-if="p.id !== doc.projectId"
@@ -117,10 +125,10 @@ const ago = (t: number) => {
     </div>
 
     <div class="h-5 w-px bg-slate-200 dark:bg-slate-700" />
-    <button class="btn-icon" :disabled="!history.canUndo" :title="`Undo ${history.undoLabel} (Ctrl+Z)`" @click="doc.undo()">
+    <button class="btn-icon" :disabled="!history.canUndo" :title="`Undo ${history.undoLabel} (${keyLabel('edit.undo')})`" @click="doc.undo()">
       <Icon :d="ICONS.undo" />
     </button>
-    <button class="btn-icon" :disabled="!history.canRedo" :title="`Redo ${history.redoLabel} (Ctrl+Shift+Z)`" @click="doc.redo()">
+    <button class="btn-icon" :disabled="!history.canRedo" :title="`Redo ${history.redoLabel} (${keyLabel('edit.redo')})`" @click="doc.redo()">
       <Icon :d="ICONS.redo" />
     </button>
 
@@ -144,7 +152,7 @@ const ago = (t: number) => {
         <button v-for="a in exportActions" :key="a.id" class="menu-item" @click="a.run(); close()">{{ a.title }}</button>
         <div v-if="!exportActions.length" class="px-2.5 py-1.5 text-slate-400">No exporters yet</div>
         <div class="my-1 border-t border-slate-100 dark:border-slate-800" />
-        <button class="menu-item" @click="persist.exportFile(); close()">Project file (.json)</button>
+        <button class="menu-item" @click="persist.exportFile(); close()">Project file (.fplan)</button>
       </div>
     </div>
   </header>

@@ -1,17 +1,40 @@
 import { defineStore } from 'pinia'
 import { computed, markRaw, ref, shallowReactive, shallowRef, toRaw } from 'vue'
 import { createEmptyDoc } from '../model/defaults'
-import type { Collection, DocSettings, EntityOf, FloorDocument, LayerId, LayerState, Underlay } from '../model/types'
+import type { Collection, EntityOf, FloorDocument, Id, LayerId, LayerState, Underlay } from '../model/types'
+import {
+  clonePlanWithNewIds,
+  createLevel,
+  createProject,
+  createVariant,
+  defaultProjectSettings,
+  emptyPlan,
+  findLevel,
+  levelKey,
+  projectFromDocument,
+  usedAssets,
+  SCHEMA_VERSION,
+  type Level,
+  type LevelKind,
+  type LevelPlan,
+  type Project,
+  type ProjectSettings,
+  type Variant,
+} from '../model/project'
+import { newId } from '../model/ids'
 import { computeWallOutlines, type WallGraph } from '../geometry/walls'
 import { detectPlanRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
 import { computeAutoAnnotations } from '../model/autodims'
 
-const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks']
+const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks', 'groups']
+
+/** Project fields the editor does not edit through transactions (yet). */
+type ProjectExtras = Pick<Project, 'createdAt' | 'priceBook' | 'customItems' | 'components'>
 
 type Records = { [C in Collection]: Record<string, EntityOf<C>> }
-type MetaValues = { name: string; settings: DocSettings; layers: Record<LayerId, LayerState>; notes: string; underlay: Underlay | null }
+type MetaValues = { name: string; settings: ProjectSettings; layers: Record<LayerId, LayerState>; notes: string; underlay: Underlay | null }
 
 /**
  * A transaction groups edits into one undoable history entry. Edits are applied to the
@@ -42,7 +65,7 @@ export const useDocumentStore = defineStore('document', () => {
   const records = {} as Records
   for (const c of COLLECTIONS) (records as Record<string, unknown>)[c] = shallowReactive({})
   const name = shallowRef('Untitled plan')
-  const settings = shallowRef<DocSettings>(createEmptyDoc().settings)
+  const settings = shallowRef<ProjectSettings>(defaultProjectSettings())
   const layers = shallowRef<Record<LayerId, LayerState>>(createEmptyDoc().layers)
   /** Project-wide notes. */
   const notes = shallowRef('')
@@ -54,6 +77,16 @@ export const useDocumentStore = defineStore('document', () => {
   const graphRevision = ref(0)
   /** Unique id of the loaded project (changes on New/Open). */
   const projectId = ref('default')
+  /** Images by asset id (underlays). Not part of undo history: assets are only ever added. */
+  const assets = shallowReactive<Record<Id, string>>({})
+  /** Variants and levels. The active level's `plan` is stale while it is open: `records` hold it. */
+  const variants = shallowRef<Variant[]>([])
+  const activeVariantId = ref('')
+  const activeLevelId = ref('')
+  /** Bumps when the open level or the variant/level structure changes. */
+  const levelRevision = ref(0)
+  let extras: ProjectExtras = { createdAt: new Date().toISOString(), priceBook: { prices: {}, quantityOverrides: {}, customLines: [] }, customItems: [], components: [] }
+  const currentLevelKey = () => levelKey(activeVariantId.value, activeLevelId.value)
 
   const nodes = records.nodes
   const walls = records.walls
@@ -68,7 +101,7 @@ export const useDocumentStore = defineStore('document', () => {
   function rawSet(coll: Collection | 'meta', id: string, value: unknown) {
     if (coll === 'meta') {
       if (id === 'name') name.value = value as string
-      else if (id === 'settings') settings.value = value as DocSettings
+      else if (id === 'settings') settings.value = value as ProjectSettings
       else if (id === 'layers') layers.value = value as Record<LayerId, LayerState>
       else if (id === 'notes') notes.value = (value as string | undefined) ?? ''
       else if (id === 'underlay') underlay.value = (value as Underlay | null | undefined) ?? null
@@ -147,7 +180,7 @@ export const useDocumentStore = defineStore('document', () => {
         const after = rawGet(c.coll, c.id)
         if (after !== c.before) changes.push({ ...c, after } as Change)
       }
-      if (changes.length) history.push({ label: label ?? this.label, changes, time: Date.now() })
+      if (changes.length) history.push({ label: label ?? this.label, changes, time: Date.now(), level: currentLevelKey() })
     }
     /**
      * Auto-room names are keyed by the room's node loop, which changes whenever a wall on its
@@ -203,20 +236,40 @@ export const useDocumentStore = defineStore('document', () => {
     return active
   }
 
+  /**
+   * Open the level a history entry was made on. Returns false when that level no longer exists
+   * (the entry can't be applied and is dropped).
+   */
+  function enterLevelOf(level: string | undefined): boolean {
+    if (!level || level === currentLevelKey()) return true
+    const [v, l] = level.split('/')
+    if (!findLevel({ variants: variants.value }, v, l)) return false
+    switchLevel(v, l)
+    return true
+  }
   function undo() {
     if (active) active.cancel()
-    const e = history.popUndo()
-    if (!e) return
-    for (let i = e.changes.length - 1; i >= 0; i--) rawSet(e.changes[i].coll, e.changes[i].id, e.changes[i].before)
+    for (;;) {
+      const e = history.popUndo()
+      if (!e) return
+      if (!enterLevelOf(e.level)) { history.dropRedoTop(); continue }
+      for (let i = e.changes.length - 1; i >= 0; i--) rawSet(e.changes[i].coll, e.changes[i].id, e.changes[i].before)
+      return
+    }
   }
   function redo() {
     if (active) active.cancel()
-    const e = history.popRedo()
-    if (!e) return
-    for (const c of e.changes) rawSet(c.coll, c.id, c.after)
+    for (;;) {
+      const e = history.popRedo()
+      if (!e) return
+      if (!enterLevelOf(e.level)) { history.dropUndoTop(); continue }
+      for (const c of e.changes) rawSet(c.coll, c.id, c.after)
+      return
+    }
   }
 
   // ---- whole-document I/O ----
+  /** The open level as a single-plan document (what export, bounds and the tests work on). */
   function snapshot(): FloorDocument {
     const d = createEmptyDoc(name.value)
     d.settings = { ...settings.value }
@@ -227,28 +280,194 @@ export const useDocumentStore = defineStore('document', () => {
     return d
   }
 
-  function load(d: FloorDocument, id = 'default') {
-    if (active) active.cancel()
-    const base = createEmptyDoc()
+  /** The open level's plan, read from the live records. */
+  function currentPlan(): LevelPlan {
+    const plan = emptyPlan()
+    for (const c of COLLECTIONS) (plan as unknown as Records)[c] = { ...(records[c] as object) } as never
+    plan.underlay = underlay.value
+    return plan
+  }
+
+  /** Write the live records back into the open level (call before reading `variants`). */
+  function storeOpenLevel() {
+    const lv = findLevel({ variants: variants.value }, activeVariantId.value, activeLevelId.value)
+    if (!lv) return
+    lv.plan = currentPlan()
+    lv.ceilingHeight = settings.value.ceilingHeight
+  }
+
+  function fillRecords(plan: LevelPlan) {
     for (const c of COLLECTIONS) {
       const rec = records[c] as Record<string, unknown>
       for (const k of Object.keys(rec)) delete rec[k]
-      const src = (d as unknown as Records)[c] ?? {}
+      const src = (plan as unknown as Records)[c] ?? {}
       for (const [k, val] of Object.entries(src)) rec[k] = Object.freeze({ ...(val as object) })
     }
-    name.value = d.name ?? base.name
-    settings.value = {
-      ...base.settings,
-      ...d.settings,
-      autoDimLayers: { ...base.settings.autoDimLayers, ...d.settings?.autoDimLayers },
+    const u = plan.underlay
+    underlay.value = u && typeof u.assetId === 'string' && assets[u.assetId] ? Object.freeze({ ...u }) : null
+  }
+
+  /** The whole project: every variant and level, with the open level's live content. */
+  function projectSnapshot(): Project {
+    storeOpenLevel()
+    const used = usedAssets({ variants: variants.value })
+    const keptAssets: Record<Id, string> = {}
+    for (const id of used) if (assets[id]) keptAssets[id] = assets[id]
+    return {
+      schemaVersion: SCHEMA_VERSION,
+      id: projectId.value,
+      name: name.value,
+      createdAt: extras.createdAt,
+      updatedAt: new Date().toISOString(),
+      notes: notes.value,
+      settings: { ...settings.value },
+      layers: structuredClone(layers.value),
+      variants: variants.value.map((v) => ({ ...v, levels: v.levels.map((l) => ({ ...l, plan: { ...l.plan } })) })),
+      activeVariantId: activeVariantId.value,
+      activeLevelId: activeLevelId.value,
+      priceBook: structuredClone(extras.priceBook),
+      customItems: structuredClone(extras.customItems),
+      components: structuredClone(extras.components),
+      assets: keptAssets,
     }
-    layers.value = { ...base.layers, ...d.layers }
-    notes.value = typeof d.notes === 'string' ? d.notes : ''
-    underlay.value = d.underlay && typeof d.underlay.src === 'string' ? Object.freeze({ ...d.underlay }) : null
+  }
+
+  function loadProject(p: Project, id = p.id) {
+    if (active) active.cancel()
+    const base = createEmptyDoc()
+    for (const k of Object.keys(assets)) delete assets[k]
+    Object.assign(assets, p.assets)
+    variants.value = p.variants.map((v) => ({ ...v, levels: v.levels.map((l) => ({ ...l })) }))
+    let lv = findLevel(p, p.activeVariantId, p.activeLevelId)
+    let vid = p.activeVariantId
+    if (!lv) {
+      vid = variants.value[0].id
+      lv = variants.value[0].levels[0]
+    }
+    activeVariantId.value = vid
+    activeLevelId.value = lv.id
+    name.value = p.name ?? base.name
+    settings.value = {
+      ...defaultProjectSettings(),
+      ...p.settings,
+      autoDimLayers: { ...base.settings.autoDimLayers, ...p.settings?.autoDimLayers },
+      ceilingHeight: lv.ceilingHeight,
+    }
+    layers.value = { ...base.layers, ...p.layers }
+    notes.value = typeof p.notes === 'string' ? p.notes : ''
+    extras = { createdAt: p.createdAt, priceBook: p.priceBook, customItems: p.customItems, components: p.components }
+    fillRecords(lv.plan)
     projectId.value = id
     history.clear()
     revision.value++
     graphRevision.value++
+    levelRevision.value++
+  }
+
+  /** Load a single-plan document as a project with one level (FloorSketch files, tests). */
+  function load(d: FloorDocument, id = 'default') {
+    loadProject(projectFromDocument(d), id)
+  }
+
+  // ---- levels and variants ----
+  /** Open another level. Undo history is kept: undoing an edit made elsewhere reopens its level. */
+  function switchLevel(variantId: Id, levelId: Id) {
+    if (variantId === activeVariantId.value && levelId === activeLevelId.value) return
+    const target = findLevel({ variants: variants.value }, variantId, levelId)
+    if (!target) return
+    if (active) active.commit()
+    storeOpenLevel()
+    activeVariantId.value = variantId
+    activeLevelId.value = levelId
+    settings.value = { ...settings.value, ceilingHeight: target.ceilingHeight }
+    fillRecords(target.plan)
+    revision.value++
+    graphRevision.value++
+    levelRevision.value++
+  }
+
+  const activeVariant = computed(() => {
+    void levelRevision.value
+    return variants.value.find((v) => v.id === activeVariantId.value)!
+  })
+  const activeLevel = computed(() => activeVariant.value?.levels.find((l) => l.id === activeLevelId.value))
+
+  function replaceVariants(next: Variant[]) {
+    variants.value = next
+    levelRevision.value++
+    revision.value++
+  }
+
+  /** Add a level to the open variant and open it. `copy` copies the open level's content. */
+  function addLevel(opts: { name?: string; kind?: LevelKind; copy?: 'empty' | 'full'; mezzanine?: Level['mezzanine'] } = {}): Level {
+    storeOpenLevel()
+    const v = activeVariant.value
+    const cur = activeLevel.value!
+    const top = v.levels.reduce((a, l) => (l.order > a.order ? l : a), v.levels[0])
+    const level = createLevel({
+      name: opts.name ?? `${v.levels.length + 1}-й этаж`,
+      kind: opts.kind ?? 'storey',
+      order: top.order + 1,
+      elevation: top.elevation + top.ceilingHeight + 300,
+      ceilingHeight: cur.ceilingHeight,
+      mezzanine: opts.mezzanine,
+      plan: opts.copy === 'full' ? clonePlanWithNewIds(currentPlan()) : emptyPlan(),
+    })
+    replaceVariants(variants.value.map((x) => (x.id === v.id ? { ...x, levels: [...x.levels, level] } : x)))
+    switchLevel(v.id, level.id)
+    return level
+  }
+
+  /** Delete a level of the open variant (never the last one). */
+  function removeLevel(levelId: Id) {
+    const v = activeVariant.value
+    if (v.levels.length < 2 || !v.levels.some((l) => l.id === levelId)) return
+    if (levelId === activeLevelId.value) {
+      const other = v.levels.find((l) => l.id !== levelId)!
+      switchLevel(v.id, other.id)
+    }
+    replaceVariants(variants.value.map((x) => (x.id === v.id ? { ...x, levels: x.levels.filter((l) => l.id !== levelId) } : x)))
+  }
+
+  function patchLevel(levelId: Id, p: Partial<Pick<Level, 'name' | 'kind' | 'order' | 'elevation' | 'ceilingHeight' | 'mezzanine'>>) {
+    const v = activeVariant.value
+    replaceVariants(variants.value.map((x) => (x.id === v.id ? { ...x, levels: x.levels.map((l) => (l.id === levelId ? { ...l, ...p } : l)) } : x)))
+    if (levelId === activeLevelId.value && p.ceilingHeight !== undefined) settings.value = { ...settings.value, ceilingHeight: p.ceilingHeight }
+  }
+
+  /** Add a plan variant. `copy: 'full'` copies every level of the open variant; else one empty level. */
+  function addVariant(opts: { name?: string; copy?: 'empty' | 'full' } = {}): Variant {
+    storeOpenLevel()
+    const src = activeVariant.value
+    const levels =
+      opts.copy === 'full'
+        ? src.levels.map((l) => ({ ...l, id: newId('lv'), plan: clonePlanWithNewIds(l.plan) }))
+        : [createLevel({ ceilingHeight: settings.value.ceilingHeight })]
+    const v = createVariant(opts.name ?? `Планировка ${variants.value.length + 1}`, levels)
+    replaceVariants([...variants.value, v])
+    switchLevel(v.id, levels[0].id)
+    return v
+  }
+
+  function removeVariant(variantId: Id) {
+    if (variants.value.length < 2) return
+    if (variantId === activeVariantId.value) {
+      const other = variants.value.find((v) => v.id !== variantId)!
+      switchLevel(other.id, other.levels[0].id)
+    }
+    replaceVariants(variants.value.filter((v) => v.id !== variantId))
+  }
+
+  function patchVariant(variantId: Id, p: Partial<Pick<Variant, 'name' | 'notes'>>) {
+    replaceVariants(variants.value.map((v) => (v.id === variantId ? { ...v, ...p } : v)))
+  }
+
+  /** Store an image and return its asset id (assets are never undone, only dropped when unused on save). */
+  function addAsset(dataUrl: string): Id {
+    for (const [k, v] of Object.entries(assets)) if (v === dataUrl) return k
+    const id = newId('as')
+    assets[id] = dataUrl
+    return id
   }
 
   // ---- derived geometry ----
@@ -271,6 +490,9 @@ export const useDocumentStore = defineStore('document', () => {
     }),
   )
 
+  // start with an empty project so the store is usable before persistence restores one
+  loadProject(createProject(), 'default')
+
   return {
     // state
     nodes,
@@ -289,6 +511,14 @@ export const useDocumentStore = defineStore('document', () => {
     revision,
     graphRevision,
     projectId,
+    groups: records.groups,
+    assets,
+    variants,
+    activeVariantId,
+    activeLevelId,
+    activeVariant,
+    activeLevel,
+    levelRevision,
     graph,
     // derived
     outlines,
@@ -303,6 +533,17 @@ export const useDocumentStore = defineStore('document', () => {
     // io
     snapshot,
     load,
+    projectSnapshot,
+    loadProject,
+    // levels and variants
+    switchLevel,
+    addLevel,
+    removeLevel,
+    patchLevel,
+    addVariant,
+    removeVariant,
+    patchVariant,
+    addAsset,
   }
 })
 

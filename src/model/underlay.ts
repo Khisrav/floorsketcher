@@ -42,10 +42,10 @@ export function calibrateUnderlay(u: Underlay, a: Vec2, b: Vec2, realLength: num
 }
 
 /** Underlay for an image of the given pixel size, centred on `center` and `widthMm` wide. */
-export function placeUnderlay(src: string, pxWidth: number, pxHeight: number, center: Vec2, widthMm: number): Underlay {
+export function placeUnderlay(assetId: string, pxWidth: number, pxHeight: number, center: Vec2, widthMm: number): Underlay {
   const scale = widthMm / Math.max(1, pxWidth)
   return {
-    src,
+    assetId,
     pxWidth,
     pxHeight,
     scale,

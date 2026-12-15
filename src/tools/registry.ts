@@ -34,6 +34,4 @@ const byId = new Map(TOOLS.map((t) => [t.id, t]))
 export function toolById(id: ToolId): ToolDef {
   return byId.get(id) ?? selectTool
 }
-export function toolByShortcut(key: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.shortcut === key.toLowerCase())
-}
+

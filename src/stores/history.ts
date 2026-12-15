@@ -13,9 +13,13 @@ export interface HistoryEntry {
   label: string
   changes: Change[]
   time: number
+  /** `variantId/levelId` the entry was made on (undo reopens it first). */
+  level?: string
 }
 
 const LIMIT = 500
+/** Undo steps kept across a page reload (spec 5.5). */
+export const PERSISTED_STEPS = 200
 
 /**
  * Command stack. Entries are produced by document transactions (see stores/document.ts):
@@ -56,10 +60,28 @@ export const useHistoryStore = defineStore('history', () => {
     return e
   }
 
+  /** Drop the newest redo entry (used when an undone entry turned out to be unusable). */
+  function dropRedoTop() {
+    redoStack.value = redoStack.value.slice(0, -1)
+  }
+  function dropUndoTop() {
+    undoStack.value = undoStack.value.slice(0, -1)
+  }
+
+  /** The newest steps of both stacks, for saving with the project. */
+  function persisted(): { undo: HistoryEntry[]; redo: HistoryEntry[] } {
+    return { undo: undoStack.value.slice(-PERSISTED_STEPS), redo: redoStack.value.slice(-PERSISTED_STEPS) }
+  }
+  /** Restore stacks saved by `persisted()` (after the project itself was loaded). */
+  function restore(saved: { undo?: HistoryEntry[]; redo?: HistoryEntry[] } | null | undefined) {
+    undoStack.value = Array.isArray(saved?.undo) ? saved.undo : []
+    redoStack.value = Array.isArray(saved?.redo) ? saved.redo : []
+  }
+
   function clear() {
     undoStack.value = []
     redoStack.value = []
   }
 
-  return { undoStack, redoStack, canUndo, canRedo, undoLabel, redoLabel, push, popUndo, popRedo, clear }
+  return { undoStack, redoStack, canUndo, canRedo, undoLabel, redoLabel, push, popUndo, popRedo, dropRedoTop, dropUndoTop, persisted, restore, clear }
 })

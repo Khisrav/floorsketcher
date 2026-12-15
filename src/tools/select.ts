@@ -192,7 +192,7 @@ const HINT = 'Click to select · Shift+click to add · drag empty space to box-s
 export const selectTool: ToolDef = {
   id: 'select',
   label: 'Select',
-  shortcut: 'v',
+  shortcut: 'V',
   icon: 'M5 3l13 8-6 1.5L9 19z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

@@ -125,7 +125,7 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     },
     onKeyDown(e: KeyboardEvent) {
       queueMicrotask(refresh)
-      if (e.key === 'f' || e.key === 'F') {
+      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (kind === 'door') hinge = hinge === 'start' ? 'end' : 'start'
         return kind === 'door'
       }
@@ -147,7 +147,7 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
 export const doorTool: ToolDef = {
   id: 'door',
   label: 'Door',
-  shortcut: 'd',
+  shortcut: 'D',
   icon: 'M5 20V4h8v16M13 4a12 12 0 0 1 6 12',
   hint: 'Click a wall to place a door · side of wall = swing side · Shift or F flips hinge · type width + Enter',
   create: (ctx) => createOpeningTool(ctx, 'door'),
@@ -156,6 +156,7 @@ export const doorTool: ToolDef = {
 export const nicheTool: ToolDef = {
   id: 'niche',
   label: 'Niche',
+  shortcut: 'Shift+N',
   icon: 'M3 7h18v10H3zM9 17v-5h6v5',
   hint: 'Click a wall face to cut a niche into it · set width, height and depth above · type width + Enter',
   create: (ctx) => createOpeningTool(ctx, 'niche'),

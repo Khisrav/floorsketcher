@@ -29,12 +29,28 @@ export interface Notable {
   note?: string
 }
 
+/** Membership of a group (section 14). Unset = not grouped. */
+export interface Grouped {
+  groupId?: Id
+}
+
+/** A named set of objects; groups nest through `parentId` with no depth limit. */
+export interface Group {
+  id: Id
+  name: string
+  parentId?: Id
+  locked: boolean
+  hidden: boolean
+  /** Set when the group was placed from (or saved as) a library component. */
+  componentId?: Id
+}
+
 export type WallType = 'exterior' | 'interior' | 'partition'
 
 /** Renovation status: kept as is, built new, or to be demolished (unset = existing). */
 export type WallStatus = 'existing' | 'new' | 'demolish'
 
-export interface Wall extends Notable {
+export interface Wall extends Notable, Grouped {
   id: Id
   a: Id // node id
   b: Id // node id
@@ -68,7 +84,7 @@ export interface RoomProps extends Notable {
 }
 
 /** Hand-drawn room polygon (auto rooms are derived from walls, see RoomMeta). */
-export interface Room extends RoomProps {
+export interface Room extends RoomProps, Grouped {
   id: Id
   name: string
   points: Vec2[]
@@ -85,7 +101,7 @@ export type OpeningKind = 'door' | 'window' | 'niche'
 /** Door leaf arrangement (unset = 'single'). */
 export type DoorStyle = 'single' | 'double' | 'sliding' | 'pocket' | 'bifold' | 'doorway' | 'balcony'
 
-export interface Opening extends Notable {
+export interface Opening extends Notable, Grouped {
   id: Id
   kind: OpeningKind
   wallId: Id
@@ -117,7 +133,7 @@ export interface Opening extends Notable {
 
 export type DimensionKind = 'aligned' | 'horizontal' | 'vertical'
 
-export interface Dimension extends Notable {
+export interface Dimension extends Notable, Grouped {
   id: Id
   kind: DimensionKind
   /** >= 2 points. More than 2 = chained dimension sharing one dimension line. */
@@ -126,7 +142,7 @@ export interface Dimension extends Notable {
   offset: number
 }
 
-export interface TextNote {
+export interface TextNote extends Grouped {
   id: Id
   x: number
   y: number
@@ -150,7 +166,7 @@ export type BlockKind =
   // building
   | 'stairs' | 'column' | 'box'
 
-export interface Block extends Notable {
+export interface Block extends Notable, Grouped {
   id: Id
   kind: BlockKind
   x: number // centre
@@ -207,8 +223,8 @@ export interface DocSettings {
  * Image pixel (px, py) maps to world `(x, y) + R(rotation) · (px, py) · scale`.
  */
 export interface Underlay {
-  /** Image as a data: URL (kept in the project file). */
-  src: string
+  /** Image in the project's asset store (`doc.assets`); kept out of undo history. */
+  assetId: Id
   /** Natural size in pixels. */
   pxWidth: number
   pxHeight: number
@@ -224,6 +240,10 @@ export interface Underlay {
   visible: boolean
 }
 
+/**
+ * The plan of one level: what the editor shows and edits at a time, and what export renders.
+ * A project (see `model/project.ts`) holds one of these per level of each variant.
+ */
 export interface FloorDocument {
   version: 1
   name: string
@@ -240,6 +260,9 @@ export interface FloorDocument {
   dimensions: Record<Id, Dimension>
   texts: Record<Id, TextNote>
   blocks: Record<Id, Block>
+  groups: Record<Id, Group>
+  /** Images referenced by the plan (underlay), by asset id, as data: URLs. */
+  assets?: Record<Id, string>
 }
 
 /** Keyed collections of the document that hold entities. */
@@ -252,6 +275,7 @@ export type Collection =
   | 'dimensions'
   | 'texts'
   | 'blocks'
+  | 'groups'
 
 export type EntityOf<C extends Collection> = FloorDocument[C][string]
 

@@ -16,7 +16,7 @@ import { wallStartClearance } from '../model/autodims'
 export const wallTool: ToolDef = {
   id: 'wall',
   label: 'Wall',
-  shortcut: 'w',
+  shortcut: 'W',
   icon: 'M3 7h18v4H3zM3 15h10v4H3z',
   hint: 'Click to start a wall · type a length + Enter · Shift = 45° lock · Esc to finish',
   create(ctx: ToolContext): ToolInstance {

@@ -81,7 +81,7 @@ export interface ToolInstance {
 export interface ToolDef {
   id: ToolId
   label: string
-  /** Single-key shortcut, lowercase. */
+  /** Default key chord (e.g. 'W', 'Shift+R'); the command registry may rebind it. */
   shortcut?: string
   /** SVG path data for a 24×24 stroke icon. */
   icon: string

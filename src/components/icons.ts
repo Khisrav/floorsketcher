@@ -15,6 +15,7 @@ export const ICONS = {
   chevron: 'M6 9l6 6 6-6',
   plus: 'M12 5v14M5 12h14',
   trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+  copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
   magnet: 'M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4',
   grid: 'M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18',
 }
