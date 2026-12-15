@@ -10,6 +10,7 @@ import { add, dist, dot, norm, perp, scale, sub } from '../geometry/vec'
 import { AUTO_DIM_OFFSET_FAR, AUTO_DIM_OFFSET_NEAR, DIM_TEXT_SIZE } from './dimensions'
 import { openingFrame, clampOffset, openingFaceCorners } from './openings'
 import { blockHeight, isStructural, nicheDepth, openingHeight, openingSill } from './defaults'
+import { blockCategory } from './sheets'
 import { formatLength } from './units'
 import { arcPoint, pathOfWall, pathPoint, pathTangent, type Arc } from '../geometry/arc'
 
@@ -517,10 +518,11 @@ function furnitureTags(src: AutoSource, out: AutoTag[]) {
   const units = src.settings.units
   for (const id in src.blocks) {
     const b = src.blocks[id]
-    const structural = isStructural(b)
+    const cat = blockCategory(b)
+    const structural = cat !== 'furniture' && cat !== 'plumbing'
     let text = `${formatLength(b.width, units)}×${formatLength(b.depth, units)}`
     // a drywall box (or a column stopping short of the ceiling) also gets its height
-    if (structural && (b.kind === 'box' || b.height !== undefined)) text += ` H=${formatLength(blockHeight(b, src.settings.ceilingHeight), units)}`
+    if (isStructural(b) && (b.kind === 'box' || b.height !== undefined)) text += ` H=${formatLength(blockHeight(b, src.settings.ceilingHeight), units)}`
     const size = Math.max(40, Math.min(TAG_SIZE, (b.width * 0.85) / (text.length * 0.58), b.depth * 0.4))
     const r = (b.rotation * Math.PI) / 180
     out.push({ id: `${structural ? 'auto-ssize' : 'auto-fsize'}:${id}`, center: { x: b.x, y: b.y }, angle: readableAngle({ x: Math.cos(r), y: Math.sin(r) }), text, size })

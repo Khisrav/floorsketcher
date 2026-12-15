@@ -8,7 +8,8 @@ import { useToolStore } from '../stores/tool'
 import { useDocumentStore } from '../stores/document'
 import { useToolEngine } from '../tools/engine'
 import { blockSymbol } from '../model/blocks'
-import { CATALOG, CATEGORIES, searchCatalog, templateOf, type CatalogItem } from '../model/catalog'
+import { CATALOG, CATEGORIES, categoriesOf, searchCatalog, templateOf, type CatalogItem } from '../model/catalog'
+import { keyLabel } from '../commands'
 import { formatLength } from '../model/units'
 
 const tools = useToolStore()
@@ -30,20 +31,29 @@ const tiles = new Map<string, Tile>(
   CATALOG.map((item) => {
     const { width, depth } = item
     const pad = Math.max(width, depth) * 0.04
-    return [item.id, { item, viewBox: `${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`, paths: blockSymbol(item.kind, width, depth) }]
+    return [item.id, { item, viewBox: `${-width / 2 - pad} ${-depth / 2 - pad} ${width + 2 * pad} ${depth + 2 * pad}`, paths: blockSymbol(item.kind, width, depth, item.params) }]
   }),
 )
 const counts = Object.fromEntries(CATEGORIES.map((c) => [c.id, CATALOG.filter((i) => i.category === c.id).length]))
 
+/** Categories of the open sheet's library (the base plan lists structure and utilities). */
+const sheetCats = computed(() => {
+  const own = categoriesOf(doc.sheet)
+  return own.length ? own : CATEGORIES.filter((c) => c.sheet === 'furniture')
+})
+const libraryTitle = computed(() => (doc.sheet === 'base' ? 'Structure and utilities' : doc.sheet === 'plumbing' ? 'Plumbing library' : doc.sheet === 'partitions' ? 'Boxes' : 'Furniture library'))
+const libraryKey = computed(() => keyLabel(doc.sheet === 'plumbing' ? 'tool.plumbing' : doc.sheet === 'base' ? 'tool.utilities' : 'tool.library'))
 const searching = computed(() => query.value.trim().length > 0)
 /** Sections shown in the grid: the chosen category, or search hits grouped by category. */
 const sections = computed(() => {
   if (!searching.value) {
-    const c = CATEGORIES.find((x) => x.id === category.value)!
+    const c = CATEGORIES.find((x) => x.id === category.value) ?? sheetCats.value[0]!
     return [{ id: c.id, title: c.label, tiles: CATALOG.filter((i) => i.category === c.id).map((i) => tiles.get(i.id)!) }]
   }
+  // search the open sheet's categories first, then everything else
   const hits = searchCatalog(query.value)
-  return CATEGORIES.map((c) => ({ id: c.id, title: c.label, tiles: hits.filter((i) => i.category === c.id).map((i) => tiles.get(i.id)!) })).filter(
+  const order = [...sheetCats.value, ...CATEGORIES.filter((c) => !sheetCats.value.includes(c))]
+  return order.map((c) => ({ id: c.id, title: c.label, tiles: hits.filter((i) => i.category === c.id).map((i) => tiles.get(i.id)!) })).filter(
     (s) => s.tiles.length,
   )
 })
@@ -57,6 +67,9 @@ const isCurrent = (it: CatalogItem) =>
   tools.active === 'block' && tools.blockItem.kind === it.kind && tools.blockItem.name === it.name
 
 function pick(it: CatalogItem) {
+  // an item of another sheet opens that sheet (a sofa found from the base plan, say)
+  const cat = CATEGORIES.find((c) => c.id === it.category)
+  if (cat && !categoriesOf(doc.sheet).includes(cat)) engine.switchSheet(cat.sheet)
   tools.blockItem = templateOf(it)
   engine.setTool('block')
   tools.libraryOpen = false
@@ -91,6 +104,12 @@ watch(
   () => tools.libraryOpen,
   (o) => {
     listen(o)
+    if (o) {
+      const want = tools.libraryCategory
+      tools.libraryCategory = null
+      if (want) category.value = want
+      else if (!sheetCats.value.some((c) => c.id === category.value)) category.value = sheetCats.value[0]!.id
+    }
     if (o)
       void nextTick(() => {
         searchEl.value?.focus()
@@ -110,7 +129,7 @@ onBeforeUnmount(() => listen(false))
           ? 'bg-sky-100 text-sky-700 dark:bg-sky-500/20 dark:text-sky-300'
           : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
       "
-      aria-label="Furniture library"
+      :aria-label="libraryTitle"
       :aria-pressed="tools.active === 'block'"
       :aria-expanded="tools.libraryOpen"
       @click="tools.libraryOpen = !tools.libraryOpen"
@@ -120,15 +139,15 @@ onBeforeUnmount(() => listen(false))
         v-if="!tools.libraryOpen"
         class="pointer-events-none absolute left-11 z-50 hidden items-center gap-2 rounded-md bg-slate-900 px-2 py-1 text-[12px] whitespace-nowrap text-white shadow-lg group-hover:flex dark:bg-slate-100 dark:text-slate-900"
       >
-        Furniture library
-        <span class="rounded bg-white/15 px-1 font-mono text-[10px] dark:bg-black/10">F</span>
+        {{ libraryTitle }}
+        <span v-if="libraryKey" class="rounded bg-white/15 px-1 font-mono text-[10px] dark:bg-black/10">{{ libraryKey }}</span>
       </span>
     </button>
     <div
       v-if="tools.libraryOpen"
-      class="absolute bottom-0 left-12 z-50 flex h-[min(540px,85vh)] w-[620px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"
+      class="fixed top-14 left-14 z-50 flex h-[min(540px,calc(100vh-80px))] w-[620px] flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900"
       role="dialog"
-      aria-label="Furniture library"
+      :aria-label="libraryTitle"
     >
       <div class="flex items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
         <Icon :d="ICONS.search" :size="16" class="shrink-0 text-slate-400" />
@@ -146,7 +165,7 @@ onBeforeUnmount(() => listen(false))
       <div class="flex min-h-0 flex-1">
         <nav class="flex w-40 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-slate-200 p-1.5 dark:border-slate-700" aria-label="Categories">
           <button
-            v-for="c in CATEGORIES"
+            v-for="c in sheetCats"
             :key="c.id"
             class="flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors"
             :class="

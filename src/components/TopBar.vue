@@ -8,12 +8,15 @@ import { useViewStore } from '../stores/view'
 import { useToolStore } from '../stores/tool'
 import { useProjectPersistence } from '../persistence/project'
 import { exportActions, keyLabel, pickProjectFile } from '../commands'
+import { SHEETS } from '../model/sheets'
+import { useToolEngine } from '../tools/engine'
 
 const doc = useDocumentStore()
 const history = useHistoryStore()
 const view = useViewStore()
 const tools = useToolStore()
 const persist = useProjectPersistence()
+const engine = useToolEngine()
 
 const menu = ref<'project' | 'export' | null>(null)
 const projects = ref<{ id: string; name: string; updatedAt: number; size?: number }[]>([])
@@ -132,6 +135,28 @@ const ago = (t: number) => {
       <Icon :d="ICONS.redo" />
     </button>
 
+    <div class="flex-1" />
+    <!-- sheets (spec 5.6): one plan seen through each stage of the renovation -->
+    <nav class="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 dark:bg-slate-800" aria-label="Sheets" data-testid="sheet-tabs">
+      <button
+        v-for="(s, i) in SHEETS"
+        :key="s.id"
+        class="h-7 rounded-md px-2.5 text-[12px] whitespace-nowrap transition-colors"
+        :class="[
+          doc.sheet === s.id
+            ? 'bg-white font-medium text-slate-900 shadow-sm dark:bg-slate-950 dark:text-slate-100'
+            : s.pending
+              ? 'cursor-not-allowed text-slate-400 dark:text-slate-500'
+              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
+        ]"
+        :aria-pressed="doc.sheet === s.id"
+        :aria-disabled="!!s.pending"
+        :title="s.pending ? `${s.ru} — ${s.pending}` : `${s.ru} (G ${i + 1})`"
+        @click="!s.pending && engine.switchSheet(s.id)"
+      >
+        {{ s.label }}
+      </button>
+    </nav>
     <div class="flex-1" />
 
     <button

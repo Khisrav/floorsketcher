@@ -1,5 +1,6 @@
 // Selection-level edit operations (delete, move, rotate, mirror, duplicate ...). Each public command
 // runs as one undoable transaction. The pure geometry lives in ./transform.ts.
+import { canEditOn } from './sheets'
 import type { DocumentStore, Tx } from '../stores/document'
 import type { Id, LayerId, SelRef, SelectableKind, Vec2 } from './types'
 import { LAYER_OF } from './types'
@@ -349,7 +350,7 @@ function layerEditable(doc: DocumentStore, layer: LayerId) {
   return l.visible && !l.locked
 }
 
-/** Every editable entity on visible, unlocked layers (auto rooms excluded: their walls are included). */
+/** Every entity editable on the open sheet and on visible, unlocked layers (auto rooms excluded: their walls are included). */
 export function selectAllRefs(doc: DocumentStore): SelRef[] {
   const out: SelRef[] = []
   const kinds: SelectableKind[] = ['walls', 'rooms', 'openings', 'texts', 'dimensions']
@@ -358,7 +359,8 @@ export function selectAllRefs(doc: DocumentStore): SelRef[] {
     for (const id in doc[k as 'walls']) out.push({ kind: k, id })
   }
   for (const id in doc.blocks) if (layerEditable(doc, blockLayer(doc.blocks[id]))) out.push({ kind: 'blocks', id })
-  return out
+  // only what the open sheet edits (spec: Ctrl+A selects all on this sheet)
+  return out.filter((r) => canEditOn(doc, doc.sheet, r))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,4 +419,14 @@ export function renameRoom(doc: DocumentStore, ref: SelRef, name: string) {
     const cur = doc.roomMeta[ref.id] ?? { name: '' }
     if ((cur.name ?? '') !== n) doc.transact('Rename room', (tx) => tx.set('roomMeta', ref.id, { ...cur, name: n }))
   }
+}
+
+/** Close a gap between an open wall end and another wall (spec RM-2): move the end there and join. */
+export function closeGap(doc: DocumentStore, gap: NonNullable<import('./problems').Problem['gap']>) {
+  if (!doc.nodes[gap.nodeId]) return
+  doc.transact('Close gap', (tx) => {
+    tx.patch('nodes', gap.nodeId, { x: gap.to.x, y: gap.to.y })
+    if (gap.toNodeId) dropNode(tx, doc, gap.nodeId, { point: gap.to, kind: 'endpoint', nodeId: gap.toNodeId })
+    else if (gap.toWallId) dropNode(tx, doc, gap.nodeId, { point: gap.to, kind: 'onwall', wallId: gap.toWallId })
+  })
 }

@@ -3,7 +3,8 @@ import type { Block, DocSettings, Room, RoomMeta, RoomType, SelRef, Vec2 } from 
 import type { DetectedRoom } from '../geometry/rooms'
 import { distanceToPolygonEdges, labelPoint, pointInPolygon, polygonArea, polygonBounds } from '../geometry/polygon'
 import { formatArea, formatLength } from './units'
-import { CEILING_HEIGHT, ROOM_TYPES, isStructural } from './defaults'
+import { CEILING_HEIGHT, ROOM_TYPES } from './defaults'
+import { blockCategory } from './sheets'
 import { blockCorners } from './blocks'
 
 /** The parts of the document `allRooms` needs (the Pinia store satisfies this). */
@@ -28,6 +29,8 @@ export interface UnifiedRoom {
   type: RoomType
   /** Floor level relative to the apartment floor (mm, 0 = level). */
   floorLevel: number
+  /** Room number (spec RM-3). */
+  number?: number
 }
 
 /** Common room names offered when naming a room (any other name can be typed). */
@@ -53,7 +56,7 @@ export function autoRoomName(key: string, allKeys: string[], meta: Record<string
   const custom = m?.name?.trim()
   if (custom) return custom
   // unnamed balconies and loggias are called by their type
-  if (m?.type === 'balcony' || m?.type === 'loggia') return ROOM_TYPES.find((t) => t.id === m.type)!.label
+  if (m?.type === 'balcony' || m?.type === 'loggia' || m?.type === 'terrace') return ROOM_TYPES.find((t) => t.id === m.type)!.label
   const sorted = [...allKeys].sort()
   return `Room ${sorted.indexOf(key) + 1}`
 }
@@ -80,6 +83,9 @@ export function roomLabel(
   return { name, area: formatArea(areaMm2), height: parts.join('  ') }
 }
 
+/** Name as written in the room label: with its number in front when it has one ("3. Kitchen"). */
+export const numberedName = (r: { name: string; number?: number }) => (r.number ? `${r.number}. ${r.name}` : r.name)
+
 /** Perimeter of a closed polygon. */
 export function polygonPerimeter(pts: Vec2[]): number {
   let s = 0
@@ -105,6 +111,7 @@ export function allRooms(src: RoomSource): UnifiedRoom[] {
       // a detected room is never a zone (zones are drawn by hand inside rooms)
       type: src.roomMeta[r.key]?.type === 'zone' ? 'room' : (src.roomMeta[r.key]?.type ?? 'room'),
       floorLevel: src.roomMeta[r.key]?.floorLevel ?? 0,
+      number: src.roomMeta[r.key]?.number,
     })
   }
   for (const r of Object.values(src.rooms)) {
@@ -119,6 +126,7 @@ export function allRooms(src: RoomSource): UnifiedRoom[] {
       height: r.height ?? def,
       type: r.type ?? 'room',
       floorLevel: r.floorLevel ?? 0,
+      number: r.number,
     })
   }
   return out
@@ -263,7 +271,8 @@ export function labelObstacles(blocks: Record<string, Block>, furnitureVisible: 
   for (const id in blocks) {
     const b = blocks[id]!
     if (b.kind === 'rug') continue
-    if (isStructural(b) || furnitureVisible) out.push(blockCorners(b))
+    const c = blockCategory(b)
+    if (c === 'furniture' || c === 'plumbing' ? furnitureVisible : c !== 'structure' || b.kind === 'column') out.push(blockCorners(b))
   }
   return out
 }

@@ -4,8 +4,8 @@ import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { clampOffset, overlapsOpening } from '../../model/openings'
 import { wallLength as wallLengthOf } from '../../model/ops'
-import { DOOR_STYLES, doorHasHinge, doorHasSide, doorStyle, nicheDepth, openingHeight, openingSill } from '../../model/defaults'
-import type { DoorStyle, Opening } from '../../model/types'
+import { BALCONY_DOOR_WIDTH, DOOR_STYLES, WINDOW_STYLES, doorHasHinge, doorHasSide, doorStyle, nicheDepth, openingHeight, openingSill, windowStyle } from '../../model/defaults'
+import type { DoorStyle, Opening, WindowStyle } from '../../model/types'
 
 const props = defineProps<{ id: string }>()
 const doc = useDocumentStore()
@@ -33,7 +33,7 @@ const setFromEnd = (v: number) => apply('Move opening', o.value!.width, wallLeng
 const thickness = computed(() => (o.value ? (doc.walls[o.value.wallId]?.thickness ?? 0) : 0))
 const style = computed(() => (o.value ? doorStyle(o.value) : 'single'))
 const TITLE = { door: 'Door', window: 'Window', niche: 'Niche' }
-function setField(label: string, p: Partial<Pick<Opening, 'height' | 'sill' | 'reveal' | 'revealAngle' | 'sillDepth' | 'depth' | 'style'>>) {
+function setField(label: string, p: Partial<Pick<Opening, 'height' | 'sill' | 'reveal' | 'revealAngle' | 'sillDepth' | 'depth' | 'style' | 'windowStyle' | 'panels' | 'doorWidth'>>) {
   doc.transact(label, (tx) => tx.patch('openings', props.id, p))
 }
 function setHinge(h: 'start' | 'end') {
@@ -78,6 +78,29 @@ function flipSide() {
       <NumberField :model-value="openingSill(o)" :units="units" :min="0" @update:model-value="(v) => setField('Set sill height', { sill: v })" />
     </div>
     <template v-if="o.kind === 'window'">
+      <div class="field">
+        <span class="field-label">Type</span>
+        <select class="input" :value="windowStyle(o)" @change="setField('Window type', { windowStyle: (($event.target as HTMLSelectElement).value as WindowStyle) === 'standard' ? undefined : (($event.target as HTMLSelectElement).value as WindowStyle) })">
+          <option v-for="ws in WINDOW_STYLES" :key="ws.id" :value="ws.id">{{ ws.label }}</option>
+        </select>
+      </div>
+      <div v-if="windowStyle(o) === 'standard' || windowStyle(o) === 'balconyBlock'" class="field">
+        <span class="field-label">Panels</span>
+        <NumberField :model-value="o.panels ?? 1" kind="number" :min="1" :max="8" @update:model-value="(v) => setField('Window panels', { panels: v > 1 ? Math.round(v) : undefined })" />
+      </div>
+      <template v-if="windowStyle(o) === 'balconyBlock'">
+        <div class="field" title="Width of the balcony door; the door reaches the floor">
+          <span class="field-label">Door width</span>
+          <NumberField :model-value="o.doorWidth ?? BALCONY_DOOR_WIDTH" :units="units" :min="400" :max="o.width - 100" @update:model-value="(v) => setField('Balcony door width', { doorWidth: v })" />
+        </div>
+        <div class="field">
+          <span class="field-label">Door on</span>
+          <select class="input" :value="o.hinge" @change="setHinge(($event.target as HTMLSelectElement).value as 'start' | 'end')">
+            <option value="start">Wall start side</option>
+            <option value="end">Wall end side</option>
+          </select>
+        </div>
+      </template>
       <div class="field" title="Depth from the interior wall face to the window frame (0 = frame centred in the wall)">
         <span class="field-label">Reveal</span>
         <NumberField :model-value="o.reveal ?? 0" :units="units" :min="0" @update:model-value="(v) => setField('Set reveal depth', { reveal: v || undefined })" />

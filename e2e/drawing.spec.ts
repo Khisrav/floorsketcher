@@ -70,7 +70,7 @@ test('wall tool: fast clicks at different points do not end the chain; a real do
   await page.keyboard.press('Escape')
 })
 
-test('wall tool: Shift locks the segment angle to 45 degrees', async ({ page }) => {
+test('wall tool: Shift locks the segment angle to 15° steps', async ({ page }) => {
   await page.keyboard.press('w')
   await clickAt(page, { x: -1000, y: 0 })
   await page.keyboard.down('Shift')

@@ -10,38 +10,46 @@ import { dimensionGeometry } from '../model/dimensions'
 import { visibleAutoAnnotations } from '../model/autodims'
 import { refShapes, type Shape } from '../model/edit'
 import { blockLayer } from '../model/defaults'
+import { canEditOn, refState } from '../model/sheets'
 
 /**
  * Generic hit testing. Order = visual stacking from top: annotations, furniture, openings,
  * walls (nodes when requested), automatic dimensions, then rooms. Hidden or locked layers are skipped.
  */
-export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: SelectableKind[], autoDims = true): SelRef | null {
+export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: SelectableKind[], autoDims = true, anySheet = false): SelRef | null {
   const want = (k: SelectableKind) => (!kinds || kinds.includes(k)) && layerOk(doc, LAYER_OF[k])
+  // only objects editable on the open sheet (or, with `anySheet`, any object drawn on it)
+  const ok = (r: SelRef) => {
+    const st = refState(doc, doc.sheet, r)
+    return anySheet ? st !== 'hide' : st === 'edit'
+  }
 
   if (want('texts')) {
     for (const t of Object.values(doc.texts).reverse()) {
       const local = rotate(sub(p, t), -rad(t.rotation))
       const w = Math.max(t.size, t.text.length * t.size * 0.6)
       if (local.x >= -tol && local.x <= w + tol && local.y >= -t.size - tol && local.y <= t.size * 0.3 + tol)
-        return { kind: 'texts', id: t.id }
+        if (ok({ kind: 'texts', id: t.id })) return { kind: 'texts', id: t.id }
     }
   }
   if (want('dimensions')) {
     for (const d of Object.values(doc.dimensions).reverse()) {
       const g = dimensionGeometry(d)
+      if (!ok({ kind: 'dimensions', id: d.id })) continue
       for (const s of g.segments) if (dist(closestOnSegment(p, s.a, s.b).point, p) <= tol * 1.5) return { kind: 'dimensions', id: d.id }
     }
   }
   // blocks live on the furniture layer, except columns and drywall boxes (walls layer)
   if (!kinds || kinds.includes('blocks')) {
     for (const b of Object.values(doc.blocks).reverse()) {
-      if (!layerOk(doc, blockLayer(b))) continue
+      if (!layerOk(doc, blockLayer(b)) || !ok({ kind: 'blocks', id: b.id })) continue
       const local = rotate(sub(p, b), -rad(b.rotation))
       if (Math.abs(local.x) <= b.width / 2 + tol && Math.abs(local.y) <= b.depth / 2 + tol) return { kind: 'blocks', id: b.id }
     }
   }
   if (want('openings')) {
     for (const o of Object.values(doc.openings).reverse()) {
+      if (!ok({ kind: 'openings', id: o.id })) continue
       const f = openingFrame(doc.graph, o)
       if (!f) continue
       if (pointInPolygon(p, f.rect)) return { kind: 'openings', id: o.id }
@@ -52,6 +60,7 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
     let best: string | null = null
     let bd = tol * 1.2
     for (const n of Object.values(doc.nodes)) {
+      if (!ok({ kind: 'nodes', id: n.id })) continue
       const d = dist(n, p)
       if (d <= bd) {
         bd = d
@@ -61,7 +70,7 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
     if (best) return { kind: 'nodes', id: best }
   }
   if (want('walls')) {
-    const id = hitWallOutline(doc.outlines, p)
+    const id = hitWallOutline(doc.outlines, p, (wid) => ok({ kind: 'walls', id: wid }))
     if (id) return { kind: 'walls', id }
     // thin walls at low zoom: fall back to centre-line distance
     let best: string | null = null
@@ -69,7 +78,7 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
     for (const w of Object.values(doc.walls)) {
       const a = doc.nodes[w.a]
       const b = doc.nodes[w.b]
-      if (!a || !b) continue
+      if (!a || !b || !ok({ kind: 'walls', id: w.id })) continue
       const d = (w.sagitta !== undefined ? pathClosest(wallPath(a, b, w.sagitta), p).dist : dist(closestOnSegment(p, a, b).point, p)) - w.thickness / 2
       if (d <= bd) {
         bd = d
@@ -87,10 +96,10 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
     }
   }
   if (want('rooms')) {
-    for (const r of Object.values(doc.rooms).reverse()) if (pointInPolygon(p, r.points)) return { kind: 'rooms', id: r.id }
+    for (const r of Object.values(doc.rooms).reverse()) if (ok({ kind: 'rooms', id: r.id }) && pointInPolygon(p, r.points)) return { kind: 'rooms', id: r.id }
   }
   if (want('autoRoom')) {
-    for (const r of doc.detectedRooms) if (pointInPolygon(p, r.innerPolygon)) return { kind: 'autoRoom', id: r.key }
+    for (const r of doc.detectedRooms) if (ok({ kind: 'autoRoom', id: r.key }) && pointInPolygon(p, r.innerPolygon)) return { kind: 'autoRoom', id: r.key }
   }
   return null
 }
@@ -164,6 +173,7 @@ export function queryRect(doc: DocumentStore, a: Vec2, b: Vec2, mode: 'window' |
   const test = (ref: SelRef, containment = true) => {
     const shapes = refShapes(doc, ref)
     if (!shapes.length) return
+    if (!canEditOn(doc, doc.sheet, ref)) return
     const hit = mode === 'window' ? shapes.every((s) => shapeInRect(s, r, mode)) : shapes.some((s) => shapeInRect(s, r, mode, containment))
     if (hit) out.push(ref)
   }

@@ -16,6 +16,7 @@
   --wall-fill: #334155;
   --wall-fill-interior: #64748b;
   --wall-fill-partition: #94a3b8;
+  --wall-fill-parapet: #a8b3c2;
   --wall-stroke: #0f172a;
   --wall-new: #d97706;
   --wall-demolish: #dc2626;
@@ -49,6 +50,7 @@
   --wall-fill: #cbd5e1;
   --wall-fill-interior: #94a3b8;
   --wall-fill-partition: #64748b;
+  --wall-fill-parapet: #556274;
   --wall-stroke: #f1f5f9;
   --wall-new: #f59e0b;
   --wall-demolish: #f87171;

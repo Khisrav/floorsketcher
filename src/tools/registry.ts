@@ -1,6 +1,6 @@
 import type { ToolDef, ToolId } from './types'
 import { selectTool } from './select'
-import { wallTool } from './wall'
+import { parapetTool, wallTool } from './wall'
 import { roomRectTool } from './room-rect'
 import { roomPolyTool } from './room-poly'
 import { doorTool, nicheTool } from './door'
@@ -9,7 +9,7 @@ import { dimensionTool } from './dimension'
 import { textTool } from './text'
 import { measureTool } from './measure'
 import { panTool } from './pan'
-import { blockTool } from './block'
+import { beamTool, blockTool, boxTool, columnTool, floorHoleTool, stairsTool } from './block'
 import { underlayCalibrateTool, underlayMoveTool } from './underlay'
 
 /** All tools in toolbar order. */
@@ -18,9 +18,15 @@ export const TOOLS: ToolDef[] = [
   wallTool,
   roomRectTool,
   roomPolyTool,
+  parapetTool,
   doorTool,
   windowTool,
   nicheTool,
+  columnTool,
+  beamTool,
+  stairsTool,
+  floorHoleTool,
+  boxTool,
   dimensionTool,
   textTool,
   measureTool,

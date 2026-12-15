@@ -41,8 +41,13 @@ describe('room quantities', () => {
     const q = roomQuantities(left.innerPolygon, 2700, p.graph, p.openings, p.blocks)
     // clear 2850 x 3800
     expect(q.perimeter).toBeCloseTo(13300)
-    // minus the column (0.16 m²) and the box (0.09 m²); the bed does not count
-    expect(q.floor).toBeCloseTo(2850 * 3800 - 160000 - 90000)
+    // minus the column (0.16 m²); the 1 m box is not subtracted unless switched on (spec 7.2); the bed never
+    expect(q.floor).toBeCloseTo(2850 * 3800 - 160000)
+    const boxId = Object.keys(p.blocks).find((k) => p.blocks[k].kind === 'box')!
+    const withBox = { ...p.blocks, [boxId]: { ...p.blocks[boxId], deduct: true } }
+    expect(roomQuantities(left.innerPolygon, 2700, p.graph, p.openings, withBox).floor).toBeCloseTo(2850 * 3800 - 160000 - 90000)
+    const noColumn = Object.fromEntries(Object.entries(p.blocks).map(([k, v]) => [k, v.kind === 'column' ? { ...v, deduct: false } : v]))
+    expect(roomQuantities(left.innerPolygon, 2700, p.graph, p.openings, noColumn).floor).toBeCloseTo(2850 * 3800)
     // the 1 m box stops short of the ceiling
     expect(q.ceiling).toBeCloseTo(2850 * 3800 - 160000)
     expect(q.doors).toBe(1)

@@ -1,6 +1,8 @@
 // Core document model. All lengths are in millimetres (world units).
 // Screen y grows downward; the world uses the same orientation (y down).
 
+import type { SheetId } from './sheets'
+
 export type Id = string
 
 export interface Vec2 {
@@ -45,7 +47,21 @@ export interface Group {
   componentId?: Id
 }
 
-export type WallType = 'exterior' | 'interior' | 'partition'
+/** `parapet`: a low balcony wall (Remplanner's "балкон"); it closes a balcony room and takes openings. */
+export type WallType = 'exterior' | 'interior' | 'partition' | 'parapet'
+
+/** What a wall is built from (spec 6.1, 7.1). Unset = not specified. */
+export type WallMaterial =
+  | 'block'
+  | 'brick'
+  | 'concrete'
+  | 'wood'
+  | 'gypsumBlock'
+  | 'foamBlock'
+  | 'drywall'
+  | 'glass'
+  | 'slats'
+  | 'other'
 
 /** Renovation status: kept as is, built new, or to be demolished (unset = existing). */
 export type WallStatus = 'existing' | 'new' | 'demolish'
@@ -58,8 +74,11 @@ export interface Wall extends Notable, Grouped {
   type: WallType
   /** Unset = 'existing'. Walls to demolish are left out of room detection. */
   status?: WallStatus
-  /** Wall height override (mm); falls back to DocSettings.ceilingHeight. */
+  /** Wall height override (mm); falls back to DocSettings.ceilingHeight (parapets: 1000). */
   height?: number
+  material?: WallMaterial
+  /** Load-bearing (несущая) wall: demolishing it usually needs approval. */
+  loadBearing?: boolean
   /**
    * Curved wall: signed distance (mm) of the arc's midpoint from the chord midpoint, positive to the
    * left of a->b (+perp). Unset / under 1 mm = straight; capped at half the chord (a semicircle).
@@ -71,7 +90,7 @@ export interface Wall extends Notable, Grouped {
  * Room type. Balconies and loggias count towards the total area with a reduced factor; a zone is a
  * part of a room (kitchen zone, wardrobe area) drawn as a dashed outline and left out of the totals.
  */
-export type RoomType = 'room' | 'balcony' | 'loggia' | 'zone'
+export type RoomType = 'room' | 'balcony' | 'loggia' | 'terrace' | 'zone'
 
 /** Fields shared by hand-drawn rooms and the metadata of detected rooms. */
 export interface RoomProps extends Notable {
@@ -81,6 +100,8 @@ export interface RoomProps extends Notable {
   type?: RoomType
   /** Floor level relative to the apartment floor (mm), e.g. +150 for a podium, -20 for a bathroom. */
   floorLevel?: number
+  /** Room number shown in the label (spec RM-3). */
+  number?: number
 }
 
 /** Hand-drawn room polygon (auto rooms are derived from walls, see RoomMeta). */
@@ -97,6 +118,12 @@ export interface RoomMeta extends RoomProps {
 
 /** A niche is a recess in one face of a wall that does not go through. */
 export type OpeningKind = 'door' | 'window' | 'niche'
+
+/**
+ * Window arrangement (spec 6.2; unset = 'standard'). `opening`: a hole with no window. `balconyBlock`:
+ * a window with a balcony door beside it (door on the `hinge` side). French windows reach the floor.
+ */
+export type WindowStyle = 'standard' | 'opening' | 'balconyBlock' | 'frenchHinged' | 'frenchSliding' | 'french4'
 
 /** Door leaf arrangement (unset = 'single'). */
 export type DoorStyle = 'single' | 'double' | 'sliding' | 'pocket' | 'bifold' | 'doorway' | 'balcony'
@@ -127,6 +154,12 @@ export interface Opening extends Notable, Grouped {
   sillDepth?: number
   /** Door leaf arrangement. */
   style?: DoorStyle
+  /** Window arrangement. */
+  windowStyle?: WindowStyle
+  /** Window: number of panels (vertical divisions of the glazing). */
+  panels?: number
+  /** Balcony block: width of the door part (mm, default 800); its height is sill + height. */
+  doorWidth?: number
   /** Niche depth from its face (mm). Default: half the wall thickness. */
   depth?: number
 }
@@ -140,6 +173,17 @@ export interface Dimension extends Notable, Grouped {
   points: Vec2[]
   /** Perpendicular distance of the dimension line from the measured points (signed). */
   offset: number
+  /**
+   * Wall corner each point is attached to (same length as `points`, null = free point). When an
+   * attached corner moves, the point moves with it (spec MS-3).
+   */
+  anchors?: (Id | null)[]
+  /** Chains: also write the overall length (spec MS-2). */
+  showTotal?: boolean
+  /** Line and text colour (CSS colour); unset = the default dimension colour. */
+  color?: string
+  /** Sheet the dimension belongs to; unset or 'all' = shown on every sheet. */
+  sheet?: SheetId | 'all'
 }
 
 export interface TextNote extends Grouped {
@@ -150,6 +194,8 @@ export interface TextNote extends Grouped {
   /** Text height in mm (paper-independent world size). */
   size: number
   rotation: number // degrees
+  /** Sheet the note belongs to; unset or 'all' = shown on every sheet. */
+  sheet?: SheetId | 'all'
 }
 
 export type BlockKind =
@@ -163,8 +209,11 @@ export type BlockKind =
   | 'counter' | 'kitchenSink' | 'stove' | 'oven' | 'fridge' | 'dishwasher'
   // bathroom
   | 'toilet' | 'bidet' | 'sink' | 'bath' | 'shower' | 'showerQuadrant' | 'washer'
-  // building
-  | 'stairs' | 'column' | 'box'
+  // building structure
+  | 'stairs' | 'column' | 'box' | 'beam' | 'floorHole'
+  // risers and utilities (spec 6.5)
+  | 'shaft' | 'waterRiser' | 'sewerRiser' | 'heatingRiser' | 'gasRiser' | 'ventDuct' | 'ventOutlet'
+  | 'radiator' | 'electricPanel' | 'gasHeater' | 'gasMeter'
 
 export interface Block extends Notable, Grouped {
   id: Id
@@ -179,6 +228,18 @@ export interface Block extends Notable, Grouped {
   name?: string
   /** Height (mm) of structural blocks (columns, drywall boxes). Columns default to the ceiling. */
   height?: number
+  /**
+   * Kind-specific settings: column `shape` ('rect' | 'round'); stairs `shape`, `treads`, `rise`;
+   * beam `drop` (from the ceiling, mm); riser `use` ('hot' | 'cold').
+   */
+  params?: Record<string, number | string | boolean>
+  /** Marked for demolition (risers, radiators, panels: spec 6.5). */
+  demolish?: boolean
+  /**
+   * Subtract from the room's floor area. Unset = the default: columns, ducts, shafts and full-height
+   * boxes are subtracted; lower boxes and other items are not (spec RM-6, 7.2).
+   */
+  deduct?: boolean
 }
 
 /** Categories of automatic (derived) dimensions and tags, each toggled separately. */
@@ -216,6 +277,16 @@ export interface DocSettings {
   wallHatch: boolean
   /** Status of walls drawn with the wall tool. */
   defaultWallStatus: WallStatus
+  /** Material and load-bearing flag given to new walls (wall tool options). */
+  defaultWallMaterial?: WallMaterial
+  defaultLoadBearing?: boolean
+  /**
+   * Automatic dimension categories per sheet (spec 11.1). The base plan uses `autoDimLayers`; other
+   * sheets fall back to their defaults until changed.
+   */
+  autoDimBySheet?: Partial<Record<SheetId, AutoDimLayers>>
+  /** Editable stair comfort limits (spec 6.4), mm. */
+  stairLimits?: { riserMin: number; riserMax: number; goingMin: number }
 }
 
 /**

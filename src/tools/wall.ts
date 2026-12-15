@@ -1,25 +1,40 @@
 import type { ToolContext, ToolDef, ToolInstance, ToolPointer, Overlay } from './types'
-import type { Vec2 } from '../model/types'
+import type { Vec2, WallType } from '../model/types'
 import type { SnapResult } from '../geometry/snap'
 import { add, angle, deg, dist, fromAngle, norm, perp, rad, scale, sub } from '../geometry/vec'
-import { addWall, type PointRef } from '../model/ops'
+import { addWall, newWallProps, type PointRef } from '../model/ops'
 import { formatLength } from '../model/units'
-import { WALL_THICKNESS } from '../model/defaults'
 import { wallStartClearance } from '../model/autodims'
 
 /**
  * Wall tool: click to start, click to add each segment (polyline). Typing a number while
  * drawing sets the exact length along the current direction (e.g. 5400 Enter); "5400<90"
- * sets length and absolute angle. Shift locks to 45° steps. Double-click, Enter or Esc
+ * sets length and absolute angle. Shift locks to 15° steps. Double-click, Enter or Esc
  * ends the chain; clicking the chain's first node closes it.
  */
 export const wallTool: ToolDef = {
   id: 'wall',
   label: 'Wall',
   shortcut: 'W',
+  sheets: ['base', 'partitions'],
   icon: 'M3 7h18v4H3zM3 15h10v4H3z',
-  hint: 'Click to start a wall · type a length + Enter · Shift = 45° lock · Esc to finish',
-  create(ctx: ToolContext): ToolInstance {
+  hint: 'Click to start a wall · type a length + Enter (Tab for the angle) · Shift = 15° steps · Esc to finish',
+  create: (ctx) => createWallTool(ctx),
+}
+
+/** Balcony parapet (spec 6.1): a low wall that closes a balcony room and can take openings. */
+export const parapetTool: ToolDef = {
+  id: 'parapet',
+  label: 'Balcony parapet',
+  shortcut: 'Shift+W',
+  sheets: ['base'],
+  icon: 'M3 14h18v4H3zM6 14V9M10 14V9M14 14V9M18 14V9M4 9h16',
+  hint: 'Click to start a balcony parapet (1000 mm high) · type a length + Enter · Esc to finish',
+  create: (ctx) => createWallTool(ctx, 'parapet'),
+}
+
+function createWallTool(ctx: ToolContext, type?: WallType): ToolInstance {
+  {
     let start: PointRef | null = null
     let chainFirstNode: string | null = null
     let lastCursor: Vec2 | null = null
@@ -27,10 +42,7 @@ export const wallTool: ToolDef = {
     let lastClickTime = 0
     let lastClickPos = { x: -1e9, y: -1e9 }
 
-    const props = () => {
-      const s = ctx.doc.settings
-      return { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType, status: s.defaultWallStatus }
-    }
+    const props = () => newWallProps(ctx.doc, type)
 
     function refFromSnap(r: SnapResult): PointRef {
       return { point: r.point, nodeId: r.nodeId, wallId: r.kind === 'endpoint' ? undefined : r.wallId }
@@ -184,5 +196,5 @@ export const wallTool: ToolDef = {
         return false
       },
     }
-  },
+  }
 }

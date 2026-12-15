@@ -26,6 +26,10 @@ export const useViewStore = defineStore('view', () => {
   const size = reactive({ width: 800, height: 600 })
   /** Side panels hidden (`\` key) to give the canvas the whole window. */
   const panelsHidden = ref(false)
+  /** Set when a pan started while Space was held (so releasing Space is not a tap). */
+  const spacePanned = ref(false)
+  /** Alt held: snapping suspended while it is down. */
+  const altHeld = ref(false)
   const theme = ref<Theme>(prefs.theme ?? (matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
   const showGrid = ref<boolean>(prefs.showGrid ?? true)
   const snapEnabled = ref<boolean>(prefs.snapEnabled ?? true)
@@ -140,6 +144,8 @@ export const useViewStore = defineStore('view', () => {
     snapOptions,
     cursor,
     panelsHidden,
+    spacePanned,
+    altHeld,
     activeSnap,
     spaceHeld,
     shiftHeld,

@@ -9,7 +9,7 @@
 
 ## Implementation status
 
-Checked against the code on 15 December 2026, after stage 0 of the rebuild (branch `rebuild`). The project now has the section 4 structure (variants, levels, groups) and a command registry, but sheets, grouping, floor coverings, levels UI and the estimate are not started.
+Checked against the code on 15 December 2026, after stages 0 and 1 of the rebuild (branch `rebuild`). The project has the section 4 structure, a command registry, the sheets and a complete base plan; grouping, floor coverings, the levels interface and the estimate are not started.
 
 **Key:** ✅ done · 🟡 partly done, or done differently · ❌ not done · ❔ not verified · ➖ does not apply yet
 
@@ -17,19 +17,19 @@ Checked against the code on 15 December 2026, after stage 0 of the rebuild (bran
 |---|---|
 | 3. Stack | 🟡 Vue, Vite, Pinia, Tailwind, PWA, Vitest and Playwright are in place. Most other listed libraries are not used |
 | 4. Data model | 🟡 Project, variants, levels, groups and price book in place, with migration of old files. Entities are still FloorSketch's |
-| 5. Canvas and editing core | 🟡 Viewport, snapping, typed input, selection and undo after reload done. No align, per-object lock or hide, or sheets |
-| 6. Исходный план | 🟡 Walls, rooms, doors, windows, niches and columns done. No risers, beams, real stairs or floor openings |
-| 7. Перегородки | 🟡 Wall status and whole-wall demolition only |
-| 8. Мебель | 🟡 116-item catalogue with search and wall snapping. No custom items, heights or collision checks |
-| 9. Сантехника | 🟡 A few fixtures inside the furniture catalogue |
+| 5. Canvas and editing core | 🟡 Viewport, snapping, typed input, selection, undo after reload and sheets done. No align, per-object lock or hide |
+| 6. Исходный план | 🟡 Mostly done: walls with material, rooms by inside or outside size, all window types, columns, beams, stairs, risers and utilities, floor openings, gap and problem checks. Missing: terrace and plot, some P2 doors |
+| 7. Перегородки | 🟡 The sheet exists: walls drawn there are new, existing ones are dimmed, boxes are placed there. No partition materials, partial demolition, zones or before/after views yet |
+| 8. Мебель | 🟡 Own sheet and library, search and wall snapping. No custom items, heights or collision checks |
+| 9. Сантехника | 🟡 Own sheet and library (fixtures, kitchen sinks, risers). Few items yet |
 | 10. Напольные покрытия | ❌ |
-| 11. Measurements | 🟡 Mostly done: automatic dimensions, manual chains, quick measure. No attached or driving dimensions |
+| 11. Measurements | 🟡 Automatic dimensions per sheet, manual chains with totals, colours and sheet choice, dimensions attached to wall corners, quick measure. No driving or angle dimensions |
 | 12. Levels and антресоль | 🟡 Levels and variants exist in the model and store (add, copy, switch, delete); no interface yet |
 | 13. Смета | 🟡 Per-room quantities only |
 | 14. Grouping | ❌ |
-| 15. Hotkeys and commands | 🟡 One command registry with physical-key matching and stored overrides; most edit and view keys. No settings page yet, and tool keys wait for their tools |
+| 15. Hotkeys and commands | 🟡 One command registry with physical-key matching and stored overrides; most tool, edit, view and sheet keys. No settings page yet |
 | 16. Storage, import and export | 🟡 Autosave with status, `.fplan` file, FloorSketch import, PNG, SVG, DXF and print-to-PDF. No snapshots, tab lock or XLSX |
-| 17. Interface | 🟡 Context menu, options bar and dark theme. No sheets, Russian interface or problems panel |
+| 17. Interface | 🟡 Sheet tabs, per-sheet toolbar, options bars, context menu, problems list and dark theme. No Russian interface |
 | 19. Testing | 🟡 Geometry and model unit tests plus a Playwright suite. Most fixtures and scenarios listed here are missing |
 
 
@@ -565,7 +565,7 @@ interface CustomEstimateLine {
 | ✅ CV-4 | Adaptive grid: 10, 50, 100, 500 and 1000 mm steps | P0 |
 | ✅ CV-5 | Cursor coordinates, current snap type, zoom and units in the status bar | P0 |
 | 🟡 CV-6 | Rotate the project by 90° and mirror it horizontally or vertically *(only by selecting everything and rotating or mirroring the selection)* | P1 |
-| 🟡 CV-7 | Underlay: load a PNG, JPEG, WebP or PDF page; move, rotate and fade it; set scale from two points and a known length *(images only, no PDF page; scale from two points done)* | P0 |
+| ✅ CV-7 | Underlay: load a PNG, JPEG, WebP or PDF page; move, rotate and fade it; set scale from two points and a known length *(PDF pages via pdf.js, loaded only when needed)* | P0 |
 | ❌ CV-8 | Underlay scale from a known room area, as in Remplanner | P2 |
 
 ### 5.2 Snapping
@@ -573,18 +573,18 @@ interface CustomEstimateLine {
 🟡 Candidates in priority order: endpoint, midpoint, intersection, perpendicular, point on wall, wall face, item edge and centre, extension and tracking guides, grid. *(endpoint, midpoint, intersection, perpendicular, point on wall, extension, tracking and grid done; wall face and item edge/centre missing)*
 
 - ✅ The snap radius is 10 screen pixels at any zoom.
-- 🟡 The active snap type is named beside the cursor. *(named in the status bar, not beside the cursor)*
+- ✅ The active snap type is named beside the cursor.
 - 🟡 Items with `wallMounted` snap their back edge to the nearest wall face and rotate to match it. *(every item snaps its back to a wall within 600 mm and rotates; there is no `wallMounted` flag)*
-- 🟡 Holding `Alt` suspends snapping. `F3` toggles it. *(`F3` done; `Alt` only ignores walls in the furniture tool)*
+- ✅ Holding `Alt` suspends snapping. `F3` toggles it.
 
 ### 5.3 Drawing with exact numbers
 
 While any tool is drawing or placing, typed digits go to a value box beside the cursor:
 
-- 🟡 `3500` `Enter` sets the length. `3500` `Tab` `90` `Enter` sets length and angle. *(length works; the angle is typed as `4000<90`, not with `Tab`)*
+- ✅ `3500` `Enter` sets the length. `3500` `Tab` `90` `Enter` sets length and angle.
 - ✅ Simple arithmetic is allowed: `3500-120/2`.
 - ✅ A unit suffix overrides the project unit: `3.5m`, `350cm`.
-- 🟡 `Shift` constrains the angle to 15° steps. *(Shift locks to 45° steps)*
+- ✅ `Shift` constrains the angle to 15° steps.
 
 ### 5.4 Selection and transforms
 
@@ -611,7 +611,7 @@ While any tool is drawing or placing, typed digits go to a value box beside the 
 
 A sheet is a **view of the same plan**, not a separate drawing. It defines which tools are available, which objects can be edited and which are drawn dimmed in the background.
 
-> ❌ Not started. The app has 4 layers (walls, openings, furniture, annotations) with show and lock toggles instead of sheets.
+> ✅ Six sheet tabs above the plan (`src/model/sheets.ts`); Floors and Estimate are shown but open in later stages. Each object belongs to a sheet; the table below decides what is edited, dimmed or hidden. The layers panel still shows or locks whole layers.
 
 | Sheet | Editable | Shown dimmed |
 |---|---|---|
@@ -622,7 +622,7 @@ A sheet is a **view of the same plan**, not a separate drawing. It defines which
 | Напольные покрытия | Coverings, skirting, floor zones | Walls after works, furniture outline |
 | Смета | Prices and quantities | Plan preview with highlighting |
 
-❌ Remplanner requires switching to the sheet an object was made on before editing it. Here, double-clicking a dimmed object opens its sheet and selects it.
+✅ Remplanner requires switching to the sheet an object was made on before editing it. Here, double-clicking a dimmed object opens its sheet and selects it.
 
 ---
 
@@ -634,18 +634,18 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 
 | Tool | Options and defaults | Priority |
 |---|---|---|
-| 🟡 **Wall** (Нарисовать стену) | Thickness presets 50, 80, 100, 120, 150, 200 mm or any value. Material: blocks, brick, concrete, plasterboard, wood, glass, other. Load-bearing flag *(thickness presets and any value; wall type exterior/interior/partition only, no material or load-bearing flag)* | P0 |
-| 🟡 **Room, rectangle and polygon** | Draws four or more joined walls in one action. Enter inner or outer size *(rectangle and polygon tools done; no inner vs outer size choice)* | P0 |
+| ✅ **Wall** (Нарисовать стену) | Thickness presets 50, 80, 100, 120, 150, 200 mm or any value. Material: blocks, brick, concrete, plasterboard, wood, glass, other. Load-bearing flag *(options bar above the plan; also in the wall panel)* | P0 |
+| ✅ **Room, rectangle and polygon** | Draws four or more joined walls in one action. Enter inner or outer size *(inside faces, outside faces or centre lines; or a room outline only)* | P0 |
 | 🟡 **Curved wall** | Draw as an arc, or bend a straight wall with a handle. Edit by radius, chord or arc length *(bend with a handle, edit curve or radius in the panel; no arc drawing tool, no chord or arc length entry)* | P1 |
-| ❌ **Balcony parapet** (Нарисовать балкон) | Low wall, closes a room of type balcony. Unlike Remplanner, it accepts openings *(balcony room type exists, no parapet tool)* | P1 |
+| ✅ **Balcony parapet** (Нарисовать балкон) | Low wall, closes a room of type balcony. Unlike Remplanner, it accepts openings *(Shift+W; 1000 mm high by default)* | P1 |
 | ✅ **Window** (Окна) | Section 6.2 | P0 |
 | ✅ **Door and passage** (Двери и проёмы) | Section 6.3 | P0 |
 | ✅ **Niche** (Ниша) | Width, height, depth, height from floor, wall side | P1 |
-| 🟡 **Column** (Несущая колонна) | 200 × 200 mm, rectangular or round *(rectangular column block with size and height; no round option found)* | P0 |
-| ❌ **Ceiling beam** (Потолочный ригель) | Width and drop from the ceiling. Drawn dashed | P1 |
-| 🟡 **Stairs** (Лестницы) | Section 6.4 *(plan symbol only, placed as a furniture block)* | P1 |
-| ❌ **Risers and utilities** (Коммуникации) | Section 6.5 | P0 |
-| ❌ **Floor opening** (Проём в полу) | Polygon, subtracted from floor area | P1 |
+| ✅ **Column** (Несущая колонна) | 200 × 200 mm, rectangular or round | P0 |
+| ✅ **Ceiling beam** (Потолочный ригель) | Width and drop from the ceiling. Drawn dashed | P1 |
+| ✅ **Stairs** (Лестницы) | Section 6.4 | P1 |
+| ✅ **Risers and utilities** (Коммуникации) | Section 6.5 | P0 |
+| 🟡 **Floor opening** (Проём в полу) | Polygon, subtracted from floor area *(rectangles only, any size and angle)* | P1 |
 | ❌ **Terrace and plot** (Терраса и участок) | Terrace outline, railing, posts, plot boundary | P2 |
 
 ### 6.2 Windows
@@ -653,15 +653,15 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 | Type | Default W × H, mm | Priority |
 |---|---|---|
 | ✅ Standard window (Стандартное окно) | 1200 × 1500, sill 900 | P0 |
-| ❌ Opening without a window (Проём без окна) | 1200 × 1500 | P0 |
-| ❌ Balcony block (Балконный блок) | Window 1800 × 1500, door 800 × 2250 | P0 |
-| 🟡 Balcony door (Балконная дверь) *(balcony door style exists)* | 800 × 2250 | P0 |
-| ❌ French window: hinged, sliding | 1600 × 2250 | P1 |
-| ❌ French window, 4 panels | 1800 × 2250 | P1 |
+| ✅ Opening without a window (Проём без окна) | 1200 × 1500 | P0 |
+| ✅ Balcony block (Балконный блок) | Window 1800 × 1500, door 800 × 2250 | P0 |
+| ✅ Balcony door (Балконная дверь) | 800 × 2250 | P0 |
+| ✅ French window: hinged, sliding | 1600 × 2250 | P1 |
+| ✅ French window, 4 panels | 1800 × 2250 | P1 |
 
 🟡 **Properties:** width, height, height from floor, number of panels, reveal angle (угол рассвета), sill board thickness, overhang and side extensions, arched top, frame position across the wall. *(width, height, sill, reveal depth, reveal angle and sill board projection done; no panels, arched top, sill board thickness or side extensions)*
 
-❌ For a balcony block also: door on the left or right. For a balcony door also: transom height and filling (glass or sandwich panel).
+🟡 For a balcony block also: door on the left or right. For a balcony door also: transom height and filling (glass or sandwich panel). *(door side done; no transom or filling)*
 
 ### 6.3 Doors and passages
 
@@ -683,13 +683,13 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 
 ### 6.4 Stairs
 
-🟡 Straight, 90° with landing, 90° with winders, 180° with landing, 180° with winders, spiral, attic ladder. Also as plan symbols only: lift and floor hatch. *(only a straight stairs plan symbol exists, as a furniture block)*
+✅ Straight, 90° with landing, 90° with winders, 180° with landing, 180° with winders, spiral, attic ladder. Also as plan symbols only: lift and floor hatch.
 
-❌ Inputs are width, total rise and number of steps. The app calculates riser height and tread depth, and shows a warning when they fall outside editable comfort limits. If `toLevelId` is set, total rise comes from the two level elevations.
+🟡 Inputs are width, total rise and number of steps. The app calculates riser height and tread depth, and shows a warning when they fall outside editable comfort limits. If `toLevelId` is set, total rise comes from the two level elevations. *(all done except `toLevelId`: total rise defaults to the distance to the level above)*
 
 ### 6.5 Risers and utilities
 
-> ❌ Not started.
+> ✅ Placed from the Risers and utilities library (`U`); radiators, panels and heaters snap to walls. Each can be marked for demolition.
 
 | Object | Default size, mm |
 |---|---|
@@ -704,23 +704,23 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 | Electrical panel | 300 × 120 |
 | Gas water heater, gas meter | 400 × 250, 200 × 150 |
 
-❌ Risers, ducts, radiators and panels can be marked for demolition.
+✅ Risers, ducts, radiators and panels can be marked for demolition.
 
 ### 6.6 Rooms
 
 | ID | Requirement | Priority |
 |---|---|---|
 | ✅ RM-1 | Rooms are detected automatically from closed wall loops. The floor fills when the loop closes | P0 |
-| ❌ RM-2 | If a loop does not close, the open ends are highlighted with the gap in millimetres, plus a "Close gap" button | P0 |
-| 🟡 RM-3 | Each room shows name, number, area and ceiling height. Double-click edits them in place *(name, area and ceiling height shown; no room number; double-click renames in place)* | P0 |
+| ✅ RM-2 | If a loop does not close, the open ends are highlighted with the gap in millimetres, plus a "Close gap" button | P0 |
+| ✅ RM-3 | Each room shows name, number, area and ceiling height. Double-click edits them in place *(double-click edits the name; number and height in the room panel)* | P0 |
 | ✅ RM-4 | Ceiling height is set per room, with "Apply to all rooms" | P0 |
-| 🟡 RM-5 | Room types: room, balcony, loggia, terrace. Balconies count at 0.3 and loggias at 0.5 in the total. Both factors are editable *(room, balcony, loggia and zone types with 0.3 and 0.5 factors; no terrace; factors not editable)* | P1 |
-| 🟡 RM-6 | Area is measured between wall faces. Columns, ducts and boxes are subtracted; each deduction can be switched off *(columns and boxes are subtracted; deductions cannot be switched off; no ducts)* | P0 |
-| ❌ RM-7 | Overlapping and duplicate walls are reported in a problems list. Clicking an entry zooms to it | P1 |
+| ✅ RM-5 | Room types: room, balcony, loggia, terrace. Balconies count at 0.3 and loggias at 0.5 in the total. Both factors are editable | P1 |
+| ✅ RM-6 | Area is measured between wall faces. Columns, ducts and boxes are subtracted; each deduction can be switched off | P0 |
+| ✅ RM-7 | Overlapping and duplicate walls are reported in a problems list. Clicking an entry zooms to it | P1 |
 
 **Acceptance**
 
-- ❔ A rectangle room drawn as 4000 × 3000 mm outside with 200 mm walls shows 3600 × 2600 mm inside and 9.36 m².
+- ✅ A rectangle room drawn as 4000 × 3000 mm outside with 200 mm walls shows 3600 × 2600 mm inside and 9.36 m². *(unit and end-to-end tests)*
 - ✅ Moving a shared wall updates both rooms, their openings and dimensions in the same frame. *(walls share nodes)*
 - ❌ Deleting a wall that has openings lists what else will go before deleting. *(deletion is undoable instead, see UI-9)*
 
@@ -730,7 +730,7 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 
 Shows the apartment after the works: existing walls minus demolition, plus new construction. Remplanner has demolition on its own sheet. Here it is a tool on this one, because the two are always used together.
 
-> 🟡 There is no Перегородки sheet. Walls have a status (existing, new, demolish) that changes how they are drawn and whether they bound rooms.
+> 🟡 The Перегородки sheet exists: walls drawn on it are new, existing walls are dimmed behind them, and plasterboard boxes (`B`) are placed there. Partition materials, partial demolition, zones and the before/after views come in stage 2.
 
 ### 7.1 New partitions
 
@@ -750,7 +750,7 @@ Shows the apartment after the works: existing walls minus demolition, plus new c
 
 ### 7.2 Plasterboard box (Гипсокартонный короб)
 
-🟡 A rectangle or polygon with its own base and height. Used to hide risers and to build the frame behind a wall-hung toilet. A box that reaches the ceiling is subtracted from room area. A lower one is subtracted only if the user chooses. *(box block with its own height, rectangles only. Boxes are always subtracted from floor area; only full-height ones from ceiling area)*
+✅ A rectangle or polygon with its own base and height. Used to hide risers and to build the frame behind a wall-hung toilet. A box that reaches the ceiling is subtracted from room area. A lower one is subtracted only if the user chooses. *(rectangles only)*
 
 ### 7.3 Demolition (Демонтаж)
 
@@ -761,7 +761,7 @@ Shows the apartment after the works: existing walls minus demolition, plus new c
 | ❌ DM-3 | Mark doors, windows, radiators, risers and panels. Demolishing only an opening leaves a hole in the wall | P0 |
 | 🟡 DM-4 | Demolished parts are drawn dashed in red and do not bound rooms on this sheet *(left out of room detection on every view, since there are no sheets; drawing style not checked against the spec)* | P0 |
 | 🟡 DM-5 | Undo demolition for one object or all of them *(per wall by changing its status; no "undo all")* | P0 |
-| ❌ DM-6 | Marking a load-bearing wall shows a warning that this usually needs approval. It does not block the action | P1 |
+| ✅ DM-6 | Marking a load-bearing wall shows a warning that this usually needs approval. It does not block the action *(in the wall panel)* | P1 |
 | ❌ DM-7 | A new opening cut into an existing wall counts as separate work in the estimate | P1 |
 
 ### 7.4 Other tools
@@ -837,7 +837,7 @@ Commercial sets (salons, shops, cafés, clinics, industry, car service) are left
 
 Uses the same item engine as furniture. Default sizes below are width × depth × height in millimetres.
 
-> 🟡 There is no separate sheet. A few fixtures sit in the furniture catalogue's Bathroom and Kitchen categories: toilet, bidet, basin, bath, shower, quarter-round shower, washing machine and kitchen sink.
+> 🟡 The Сантехника sheet has its own library (`J`): basins, toilets, bidet, baths, showers, washing machine and kitchen sinks, plus risers and utilities. Most of the items listed below are still missing.
 
 | Group | Items and defaults | Priority |
 |---|---|---|
@@ -929,7 +929,7 @@ FL-7 closes a known gap: Remplanner does not draw or count covering under doorwa
 
 ### 11.1 Automatic dimensions
 
-🟡 Each category has its own switch per sheet: *(one switch per category for the whole plan, since there are no sheets)*
+✅ Each category has its own switch per sheet:
 
 | Category | On by default |
 |---|---|
@@ -955,11 +955,11 @@ FL-7 closes a known gap: Remplanner does not draw or count covering under doorwa
 | ID | Requirement | Priority |
 |---|---|---|
 | ✅ MS-1 | Dimension between two points: aligned, horizontal or vertical. `Tab` switches type | P0 |
-| 🟡 MS-2 | Chain: keep clicking to add points. The total can be shown *(chains work; no total)* | P0 |
-| ❌ MS-3 | Dimensions attach to objects and update when they move *(dimensions store fixed points)* | P0 |
+| ✅ MS-2 | Chain: keep clicking to add points. The total can be shown | P0 |
+| ✅ MS-3 | Dimensions attach to objects and update when they move *(to wall corners; not yet to items or openings)* | P0 |
 | ❌ MS-4 | **Driving edit:** double-click a dimension, type a value, and the object moves to match. The first object stays and the second one moves | P1 |
 | ❌ MS-5 | Angle dimension between two walls | P1 |
-| 🟡 MS-6 | Colour, offset and "Show on all sheets" *(offset is editable; no colour or per-sheet choice)* | P1 |
+| ✅ MS-6 | Colour, offset and "Show on all sheets" | P1 |
 
 ### 11.3 Quick measure
 
@@ -1197,14 +1197,14 @@ Consumption values are common starting figures. All can be edited and should be 
 |---|---|---|---|
 | ✅ `V` | Select | ✅ `H` | Pan |
 | ✅ `W` | Wall | ❌ `Shift+W` | Balcony parapet |
-| ❌ `P` | Partition | ❌ `B` | Plasterboard box |
+| ❌ `P` | Partition | ✅ `B` | Plasterboard box |
 | ✅ `R` | Room, rectangle | ✅ `Shift+R` | Room, polygon |
 | ✅ `D` | Door | ❌ `O` | Passage without door |
 | ✅ `N` | Window | ✅ `Shift+N` | Niche |
-| ❌ `C` | Column | ❌ `Shift+B` | Ceiling beam |
-| ❌ `S` | Stairs | ❌ `U` | Risers and utilities |
+| ✅ `C` | Column | ✅ `Shift+B` | Ceiling beam |
+| ✅ `S` | Stairs | ✅ `U` | Risers and utilities |
 | ❌ `X` | Demolish | ❌ `Z` | Zone |
-| ✅ `F` | Furniture catalogue | ❌ `J` | Plumbing catalogue |
+| ✅ `F` | Furniture catalogue | ✅ `J` | Plumbing catalogue |
 | ❌ `K` | Floor covering | ❌ `Shift+K` | Skirting |
 | ❌ `A` | Laying origin | ❌ `L` | Антресоль platform |
 | ✅ `I` | Dimension | ✅ `M` | Measure |
@@ -1249,8 +1249,8 @@ Consumption values are common starting figures. All can be edited and should be 
 | ✅ `Shift+2` | Zoom to selection |
 | ✅ `Shift+0` | Zoom to 1:100 |
 | ✅ `=`, `-` | Zoom in, out |
-| ❌ `[`, `]` | Previous, next sheet *(`[` `]` rotate the selection by 15° instead)* |
-| ❌ `G` then `1` to `6` | Go to a sheet directly |
+| ✅ `[`, `]` | Previous, next sheet *(15° rotation moved to `Alt+[` `Alt+]`)* |
+| ✅ `G` then `1` to `6` | Go to a sheet directly |
 | ❌ `PageUp`, `PageDown` | Level above, below |
 | ✅ `F3` | Snapping on or off |
 | ✅ `Ctrl+'` | Grid on or off |
@@ -1273,10 +1273,10 @@ Consumption values are common starting figures. All can be edited and should be 
 | Key | Action |
 |---|---|
 | ✅ Digits, then `Enter` | Set exact value |
-| 🟡 `Tab` | Next value, or next dimension type *(`Tab` switches dimension type, and rotates furniture by 90°)* |
-| 🟡 `Shift` | Constrain angle to 15° *(45° steps)* |
-| 🟡 `Alt` | Suspend snapping *(only ignores walls in the furniture tool)* |
-| ❌ `Space` (tap) | Flip door swing, or rotate the item by 90°. Holding it and dragging still pans *(`Space` only pans)* |
+| ✅ `Tab` | Next value, or next dimension type |
+| ✅ `Shift` | Constrain angle to 15° |
+| ✅ `Alt` | Suspend snapping |
+| ✅ `Space` (tap) | Flip door swing, or rotate the item by 90°. Holding it and dragging still pans |
 | 🟡 `Backspace` | Remove the last point, or the last typed digit *(removes the last typed digit, and the last point in the polygon room tool)* |
 | ✅ `Esc` | Cancel the current shape; press again to return to Select |
 
@@ -1360,14 +1360,14 @@ Remplanner's `.plan` is an internal, undocumented format. Importing it is not pl
 
 | ID | Requirement | Priority |
 |---|---|---|
-| ❌ UI-1 | Toolbar shows only the tools of the active sheet. Pressing another sheet's hotkey switches to that sheet | P0 |
-| 🟡 UI-2 | Options bar for the active tool: thickness, material, size and pattern. Last values are remembered *(options bar for doors, windows and niches)* | P0 |
+| ✅ UI-1 | Toolbar shows only the tools of the active sheet. Pressing another sheet's hotkey switches to that sheet | P0 |
+| ✅ UI-2 | Options bar for the active tool: thickness, material, size and pattern. Last values are remembered *(walls, rooms, openings, items; patterns come with floors)* | P0 |
 | ✅ UI-3 | Right-click menu for every object, with the most common actions first | P0 |
-| 🟡 UI-4 | Visibility menu for each sheet, like Remplanner's eye button *(one layers panel with show and lock, no sheets)* | P0 |
+| 🟡 UI-4 | Visibility menu for each sheet, like Remplanner's eye button *(each sheet decides what is shown, dimmed or hidden; the layers panel hides whole layers; no per-sheet menu yet)* | P0 |
 | ❌ UI-5 | Russian and English, with instant switching *(English only)* | P0 |
 | ✅ UI-6 | Light and dark themes. Export is always light | P1 |
 | 🟡 UI-7 | First start opens an empty plan with one hint. No tour, video or sign-up *(opens an empty plan; no first-start hint)* | P0 |
-| ❌ UI-8 | Problems panel: open walls, overlaps, openings that do not fit, low headroom | P1 |
+| 🟡 UI-8 | Problems panel: open walls, overlaps, openings that do not fit, low headroom *(all but low headroom, which comes with the антресоль)* | P1 |
 | ✅ UI-9 | Destructive actions use undo instead of confirmation, except deleting a project | P0 |
 
 ---
@@ -1430,7 +1430,7 @@ Each stage ends with something usable.
 | Stage | Contents | Done when |
 |---|---|---|
 | ✅ **0. Core** | Document model, transactions, undo, autosave, project file, canvas, snapping, command registry *(done on branch `rebuild`)* | A line can be drawn, undone, saved and reopened |
-| 🟡 **1. Base plan** | Walls, rooms, openings, columns, risers, dimensions, underlay *(no risers, beams or floor openings)* | A real apartment can be traced and measured |
+| ✅ **1. Base plan** | Walls, rooms, openings, columns, risers, dimensions, underlay | A real apartment can be traced and measured |
 | 🟡 **2. Partitions** | Status, demolition, partition materials, boxes, zones, before and after views *(wall status, whole-wall demolition and boxes only)* | Both versions of the plan show correct areas |
 | 🟡 **3. Items** | Catalogue, furniture, plumbing, search, custom items, **grouping** *(catalogue, search and furniture done; no custom items or grouping)* | A furnished plan can be made faster than in Remplanner |
 | ❌ **4. Floors** | Materials, patterns, origin, zones, doorways, skirting | Section 10.4 acceptance values match |

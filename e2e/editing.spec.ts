@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { activeTool, clickAt, counts, dragBetween, drawRectangle, ev, frames, moveTo, openApp, wallList } from './helpers'
+import { activeTool, clearDocument, clickAt, counts, dragBetween, drawRectangle, ev, frames, moveTo, openApp, roomAreas, toPage, typeLength, wallList } from './helpers'
 
 test.beforeEach(async ({ page }) => {
   await openApp(page)
@@ -72,6 +72,9 @@ test('box select: window (left to right) vs crossing (right to left); Delete and
 })
 
 test('furniture: choose Queen bed from the library, click in the room; Esc leaves the block tool', async ({ page }) => {
+  // furniture lives on its own sheet: the base plan's library holds structure and utilities
+  await expect(page.getByRole('button', { name: 'Structure and utilities' })).toBeVisible()
+  await page.getByTestId('sheet-tabs').getByRole('button', { name: 'Furniture' }).click()
   await page.getByRole('button', { name: 'Furniture library' }).click()
   const dlg = page.getByRole('dialog', { name: 'Furniture library' })
   await dlg.getByRole('navigation', { name: 'Categories' }).getByRole('button', { name: 'Bedroom' }).click()
@@ -125,4 +128,37 @@ test('dimension tool: two points + offset make a dimension; further clicks chain
   await page.keyboard.press('Escape') // ends the chain
   await page.keyboard.press('Escape') // leaves the tool
   await expect.poll(() => activeTool(page)).toBe('select')
+})
+
+test('sheets: base-plan walls are dimmed on the furniture sheet and a double-click there opens the base plan', async ({ page }) => {
+  const wall = await ev(page, (s) => {
+    const w = Object.values(s.document.walls)[0] as { a: string; b: string }
+    const a = s.document.nodes[w.a] as { x: number; y: number }
+    const b = s.document.nodes[w.b] as { x: number; y: number }
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+  })
+  await page.keyboard.press(']')
+  await page.keyboard.press(']')
+  await expect.poll(() => ev(page, (s) => s.document.sheet)).toBe('furniture')
+  // a click does not pick a background wall
+  await clickAt(page, wall)
+  expect(await ev(page, (s) => s.selection.items.length)).toBe(0)
+  const at = await toPage(page, wall)
+  await page.mouse.dblclick(at.x, at.y)
+  await expect.poll(() => ev(page, (s) => s.document.sheet)).toBe('base')
+  expect(await ev(page, (s) => s.selection.items[0]?.kind)).toBe('walls')
+})
+
+test('room tool builds walls from the inside size: 3600 × 2600 typed gives 9.36 m²', async ({ page }) => {
+  await clearDocument(page)
+  await page.keyboard.press('r')
+  await page.getByTestId('room-size-mode').selectOption('inside')
+  await clickAt(page, { x: 0, y: 0 })
+  await moveTo(page, { x: 1000, y: 1000 })
+  await typeLength(page, '3600')
+  await typeLength(page, '2600')
+  await expect.poll(async () => (await counts(page)).walls).toBe(4)
+  const areas = await roomAreas(page)
+  expect(areas).toHaveLength(1)
+  expect(areas[0] / 1e6).toBeCloseTo(9.36, 4)
 })

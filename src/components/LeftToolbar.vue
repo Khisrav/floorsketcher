@@ -4,12 +4,16 @@ import Icon from './Icon.vue'
 import { TOOLS } from '../tools/registry'
 import { useToolStore } from '../stores/tool'
 import { useToolEngine } from '../tools/engine'
+import { useDocumentStore } from '../stores/document'
 import BlockLibrary from './BlockLibrary.vue'
 import { keyLabel } from '../commands'
 
 const tools = useToolStore()
 const engine = useToolEngine()
-const visible = computed(() => TOOLS.filter((t) => !t.hidden))
+const doc = useDocumentStore()
+/** Only the tools of the open sheet (spec UI-1). */
+const visible = computed(() => TOOLS.filter((t) => !t.hidden && (!t.sheets || t.sheets.includes(doc.sheet))))
+const DIVIDE_BEFORE = new Set(['door', 'column', 'box', 'dimension', 'pan'])
 </script>
 
 <template>
@@ -18,7 +22,7 @@ const visible = computed(() => TOOLS.filter((t) => !t.hidden))
     aria-label="Tools"
   >
     <template v-for="t in visible" :key="t.id">
-      <div v-if="t.id === 'door' || t.id === 'dimension' || t.id === 'pan'" class="my-1 h-px w-6 bg-slate-200 dark:bg-slate-700" />
+      <div v-if="DIVIDE_BEFORE.has(t.id) && t !== visible[0]" class="my-1 h-px w-6 bg-slate-200 dark:bg-slate-700" />
       <button
         class="group relative inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors"
         :class="

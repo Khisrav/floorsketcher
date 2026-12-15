@@ -1,4 +1,5 @@
-import type { AutoDimLayers, Block, BlockKind, DoorStyle, FloorDocument, LayerId, Opening, RoomType, WallStatus, WallType } from './types'
+import type { AutoDimLayers, Block, BlockKind, DocSettings, DoorStyle, WindowStyle, FloorDocument, LayerId, Opening, RoomType, WallMaterial, WallStatus, WallType } from './types'
+import { blockCategory, type SheetId } from './sheets'
 
 export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'walls', label: 'Walls & rooms' },
@@ -7,11 +8,38 @@ export const LAYERS: { id: LayerId; label: string }[] = [
   { id: 'annotations', label: 'Annotations' },
 ]
 
-export const WALL_THICKNESS: Record<'exterior' | 'interior' | 'partition', number> = {
+export const WALL_THICKNESS: Record<WallType, number> = {
   exterior: 300,
   interior: 150,
   partition: 100,
+  parapet: 100,
 }
+/** Thickness presets offered by the wall tool (spec 6.1); any value can be typed too. */
+export const WALL_THICKNESS_PRESETS = [50, 80, 100, 120, 150, 200, 250, 300, 400]
+/** Default height of a balcony parapet (mm). */
+export const PARAPET_HEIGHT = 1000
+
+export const WALL_TYPES: { id: WallType; label: string }[] = [
+  { id: 'exterior', label: 'Exterior' },
+  { id: 'interior', label: 'Interior' },
+  { id: 'partition', label: 'Partition' },
+  { id: 'parapet', label: 'Balcony parapet' },
+]
+
+export const WALL_MATERIALS: { id: WallMaterial; label: string; ru: string }[] = [
+  { id: 'block', label: 'Blocks', ru: 'Блоки' },
+  { id: 'brick', label: 'Brick', ru: 'Кирпич' },
+  { id: 'concrete', label: 'Concrete', ru: 'Бетон' },
+  { id: 'drywall', label: 'Plasterboard', ru: 'Гипсокартон' },
+  { id: 'gypsumBlock', label: 'Gypsum block (ПГП)', ru: 'ПГП' },
+  { id: 'foamBlock', label: 'Foam / aerated block', ru: 'Пеноблок' },
+  { id: 'wood', label: 'Wood', ru: 'Дерево' },
+  { id: 'glass', label: 'Glass', ru: 'Стекло' },
+  { id: 'slats', label: 'Slats', ru: 'Рейки' },
+  { id: 'other', label: 'Other', ru: 'Другое' },
+]
+/** Height of a wall: its own, else the ceiling (parapets default to 1000 mm). */
+export const wallHeight = (w: { type: WallType; height?: number }, ceiling: number) => w.height ?? (w.type === 'parapet' ? PARAPET_HEIGHT : ceiling)
 
 /** Default size and label of each drawn block kind (the catalogue in `catalog.ts` adds sized variants). */
 export const BLOCK_DEFAULTS: Record<BlockKind, { width: number; depth: number; label: string }> = {
@@ -48,13 +76,39 @@ export const BLOCK_DEFAULTS: Record<BlockKind, { width: number; depth: number; l
   stairs: { width: 1000, depth: 3000, label: 'Stairs' },
   column: { width: 400, depth: 400, label: 'Column' },
   box: { width: 300, depth: 300, label: 'Drywall box' },
+  beam: { width: 3000, depth: 200, label: 'Ceiling beam' },
+  floorHole: { width: 1000, depth: 1000, label: 'Floor opening' },
+  shaft: { width: 200, depth: 200, label: 'Plumbing shaft' },
+  waterRiser: { width: 100, depth: 100, label: 'Water riser' },
+  sewerRiser: { width: 150, depth: 150, label: 'Sewer riser' },
+  heatingRiser: { width: 80, depth: 80, label: 'Heating riser' },
+  gasRiser: { width: 80, depth: 80, label: 'Gas riser' },
+  ventDuct: { width: 300, depth: 300, label: 'Ventilation duct' },
+  ventOutlet: { width: 200, depth: 200, label: 'Ventilation outlet' },
+  radiator: { width: 800, depth: 120, label: 'Radiator' },
+  electricPanel: { width: 300, depth: 120, label: 'Electrical panel' },
+  gasHeater: { width: 400, depth: 250, label: 'Gas water heater' },
+  gasMeter: { width: 200, depth: 150, label: 'Gas meter' },
 }
 
 /** Building elements placed like furniture but drawn and layered with the walls. */
 export const STRUCTURAL_BLOCKS: ReadonlySet<BlockKind> = new Set(['column', 'box'])
 export const isStructural = (b: Pick<Block, 'kind'>) => STRUCTURAL_BLOCKS.has(b.kind)
-/** Document layer a block lives on: columns and drywall boxes go with the walls. */
-export const blockLayer = (b: Pick<Block, 'kind'>): LayerId => (isStructural(b) ? 'walls' : 'furniture')
+/** Document layer a block lives on: structure, utilities and boxes go with the walls. */
+export const blockLayer = (b: Pick<Block, 'kind'>): LayerId => {
+  const c = blockCategory(b)
+  return c === 'furniture' || c === 'plumbing' ? 'furniture' : 'walls'
+}
+/** Kinds subtracted from floor area by default (spec RM-6): columns, ducts, shafts, floor openings. */
+const DEDUCTED: ReadonlySet<BlockKind> = new Set(['column', 'shaft', 'ventDuct', 'floorHole'])
+/** Whether a block is subtracted from the floor area of the room it stands in. */
+export const deductsFloor = (b: Pick<Block, 'kind' | 'height' | 'deduct'>, ceiling: number) =>
+  b.deduct ?? (DEDUCTED.has(b.kind) || (b.kind === 'box' && blockHeight(b, ceiling) >= ceiling))
+/** Whether a block is subtracted from the ceiling area: floor deductions that reach the ceiling. */
+export const deductsCeiling = (b: Pick<Block, 'kind' | 'height' | 'deduct'>, ceiling: number) =>
+  b.kind !== 'floorHole' && deductsFloor(b, ceiling) && blockHeight(b, ceiling) >= ceiling
+/** Blocks whose `deduct` switch is offered in the panel. */
+export const canDeduct = (b: Pick<Block, 'kind'>) => blockCategory(b) !== 'furniture' && blockCategory(b) !== 'plumbing'
 /** Height of a structural block: its own, else the ceiling (columns) or 1000 mm (boxes are usually low). */
 export const blockHeight = (b: Pick<Block, 'kind' | 'height'>, ceiling: number) => b.height ?? (b.kind === 'box' ? BOX_HEIGHT : ceiling)
 export const BOX_HEIGHT = 1000
@@ -86,6 +140,29 @@ export const DOOR_STYLES: { id: DoorStyle; label: string }[] = [
   { id: 'balcony', label: 'Balcony (glazed)' },
   { id: 'doorway', label: 'Doorway (no leaf)' },
 ]
+export const WINDOW_STYLES: { id: WindowStyle; label: string; width: number; height: number; sill: number }[] = [
+  { id: 'standard', label: 'Standard window', width: 1200, height: 1500, sill: 850 },
+  { id: 'opening', label: 'Opening without a window', width: 1200, height: 1500, sill: 850 },
+  { id: 'balconyBlock', label: 'Balcony block', width: 2600, height: 1500, sill: 750 },
+  { id: 'frenchHinged', label: 'French window, hinged', width: 1600, height: 2250, sill: 0 },
+  { id: 'frenchSliding', label: 'French window, sliding', width: 1600, height: 2250, sill: 0 },
+  { id: 'french4', label: 'French window, 4 panels', width: 1800, height: 2250, sill: 0 },
+]
+export const BALCONY_DOOR_WIDTH = 800
+export const windowStyle = (o: Pick<Opening, 'windowStyle'>): WindowStyle => o.windowStyle ?? 'standard'
+/**
+ * Area of an opening in its wall (mm²), up to `ceiling`: width × height, and for a balcony block the
+ * window part plus the door part, which runs down to the floor.
+ */
+export function openingArea(o: Pick<Opening, 'kind' | 'width' | 'height' | 'sill' | 'windowStyle' | 'doorWidth'>, ceiling: number): number {
+  const h = Math.min(openingHeight(o), ceiling)
+  if (o.kind === 'window' && o.windowStyle === 'balconyBlock') {
+    const dw = Math.min(o.doorWidth ?? BALCONY_DOOR_WIDTH, o.width)
+    return (o.width - dw) * h + dw * Math.min(openingSill(o) + openingHeight(o), ceiling)
+  }
+  return o.width * h
+}
+
 /** Swing and sliding doors use hinge/side; a plain doorway has neither. */
 export const doorHasHinge = (s: DoorStyle) => s === 'single' || s === 'balcony' || s === 'sliding' || s === 'pocket'
 export const doorHasSide = (s: DoorStyle) => s !== 'doorway' && s !== 'pocket'
@@ -94,10 +171,23 @@ export const ROOM_TYPES: { id: RoomType; label: string; factor: number }[] = [
   { id: 'room', label: 'Room', factor: 1 },
   { id: 'balcony', label: 'Balcony', factor: 0.3 },
   { id: 'loggia', label: 'Loggia', factor: 0.5 },
+  { id: 'terrace', label: 'Terrace', factor: 0.3 },
   { id: 'zone', label: 'Zone (part of a room)', factor: 0 },
 ]
-/** Factor a room type's area counts with in the total (common BTI practice: balcony 0.3, loggia 0.5). */
-export const roomAreaFactor = (t: RoomType | undefined) => ROOM_TYPES.find((r) => r.id === (t ?? 'room'))!.factor
+/** Project overrides of the area factors (spec RM-5). */
+export interface AreaFactors {
+  balconyAreaFactor?: number
+  loggiaAreaFactor?: number
+}
+/**
+ * Factor a room type's area counts with in the total (common BTI practice: balcony and terrace 0.3,
+ * loggia 0.5), with the project's own factors when given.
+ */
+export const roomAreaFactor = (t: RoomType | undefined, f?: AreaFactors) => {
+  if ((t === 'balcony' || t === 'terrace') && f?.balconyAreaFactor !== undefined) return f.balconyAreaFactor
+  if (t === 'loggia' && f?.loggiaAreaFactor !== undefined) return f.loggiaAreaFactor
+  return ROOM_TYPES.find((r) => r.id === (t ?? 'room'))!.factor
+}
 
 export const WALL_STATUSES: { id: WallStatus; label: string }[] = [
   { id: 'existing', label: 'Existing' },
@@ -111,7 +201,7 @@ export type WallGroup = WallType | 'new' | 'demolish'
 export const wallGroup = (w: { type: WallType; status?: WallStatus }): WallGroup =>
   w.status === 'demolish' ? 'demolish' : w.status === 'new' ? 'new' : w.type
 /** Drawing order (bottom first). */
-export const WALL_GROUPS: WallGroup[] = ['demolish', 'partition', 'interior', 'exterior', 'new']
+export const WALL_GROUPS: WallGroup[] = ['demolish', 'parapet', 'partition', 'interior', 'exterior', 'new']
 /**
  * Hatching per wall group: line angle (degrees, SVG rotate) and spacing as a multiple of the base
  * spacing. New walls are filled solid instead (null).
@@ -120,6 +210,7 @@ export const WALL_HATCH: Record<WallGroup, { angle: number; k: number } | null> 
   exterior: { angle: 45, k: 1 },
   interior: { angle: 45, k: 1.6 },
   partition: { angle: -45, k: 1.6 },
+  parapet: { angle: -45, k: 2.6 },
   demolish: { angle: 45, k: 2.2 },
   new: null,
 }
@@ -137,6 +228,26 @@ export const AUTO_DIM_LAYERS: { id: keyof AutoDimLayers; label: string }[] = [
 
 export function defaultAutoDimLayers(): AutoDimLayers {
   return { overall: true, exterior: true, interior: true, openings: true, heights: true, thickness: true, furniture: true, arcs: true }
+}
+
+const NO_AUTO_DIMS: AutoDimLayers = { overall: false, exterior: false, interior: false, openings: false, heights: false, thickness: false, furniture: false, arcs: false }
+/** Default automatic dimensions per sheet (spec 11.1); the base plan's come from `autoDimLayers`. */
+export const SHEET_AUTO_DIMS: Record<Exclude<SheetId, 'base'>, AutoDimLayers> = {
+  partitions: { ...NO_AUTO_DIMS, overall: true, interior: true, thickness: true },
+  furniture: { ...NO_AUTO_DIMS, furniture: true },
+  plumbing: { ...NO_AUTO_DIMS, furniture: true },
+  flooring: { ...NO_AUTO_DIMS },
+  estimate: { ...NO_AUTO_DIMS },
+}
+/** Automatic dimension categories shown on a sheet. */
+export function autoDimLayersFor(s: Pick<DocSettings, 'autoDimLayers' | 'autoDimBySheet'>, sheet: SheetId): AutoDimLayers {
+  if (sheet === 'base') return s.autoDimLayers
+  return { ...SHEET_AUTO_DIMS[sheet], ...s.autoDimBySheet?.[sheet] }
+}
+/** Settings with a sheet's automatic dimension categories replaced. */
+export function withAutoDimLayers<S extends Pick<DocSettings, 'autoDimLayers' | 'autoDimBySheet'>>(s: S, sheet: SheetId, layers: AutoDimLayers): S {
+  if (sheet === 'base') return { ...s, autoDimLayers: layers }
+  return { ...s, autoDimBySheet: { ...s.autoDimBySheet, [sheet]: layers } }
 }
 
 export function createEmptyDoc(name = 'Untitled plan'): FloorDocument {

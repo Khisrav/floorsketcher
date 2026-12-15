@@ -4,9 +4,9 @@ import type { Block, FloorDocument, Id, LayerId, RoomType, Vec2 } from '../model
 import { computeWallOutlines } from '../geometry/walls'
 import { detectPlanRooms } from '../geometry/rooms'
 import { polygonBounds, signedArea } from '../geometry/polygon'
-import { ROOM_LABEL_MARGIN, allRooms, labelObstacles, labelSizes, placeRoomLabel, roomLabel, roomLabelBox } from '../model/rooms'
+import { ROOM_LABEL_MARGIN, allRooms, labelObstacles, labelSizes, placeRoomLabel, roomLabel, numberedName, roomLabelBox } from '../model/rooms'
 import { openingSymbol, type OpeningSymbol } from '../model/openings'
-import { blockCorners, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
+import { blockCorners, blockOutline, blockSymbol, blockTransform, type SymbolPath } from '../model/blocks'
 import { dimensionGeometry, dimensionLabels, dimensionTicks, type DimensionLabelPlacement } from '../model/dimensions'
 import { computeAutoAnnotations, visibleAutoAnnotations, tagBaseline } from '../model/autodims'
 import { createEmptyDoc, isStructural, wallGroup, type WallGroup } from '../model/defaults'
@@ -93,14 +93,14 @@ export function buildScene(doc: FloorDocument): Scene {
   const structure: SceneStructure[] = visible.walls
     ? Object.values(doc.blocks)
         .filter(isStructural)
-        .map((b) => ({ kind: b.kind as SceneStructure['kind'], polygon: blockCorners(b) }))
+        .map((b) => ({ kind: b.kind as SceneStructure['kind'], polygon: blockOutline(b) }))
     : []
 
   const obstacles = labelObstacles(doc.blocks, visible.furniture)
   const labelMargin = settings.autoDimensions && settings.autoDimLayers.interior && visible.annotations ? ROOM_LABEL_MARGIN : 0
   const rooms: SceneRoom[] = visible.walls
     ? allRooms({ detectedRooms: detected, roomMeta: doc.roomMeta, rooms: doc.rooms, settings }).map((r) => {
-        const l = roomLabel(r.name, r.area, showH ? { value: r.height, units } : undefined, { value: r.floorLevel, units })
+        const l = roomLabel(numberedName(r), r.area, showH ? { value: r.height, units } : undefined, { value: r.floorLevel, units })
         const size = labelSizes(l.name, l.area, r.polygon, l.height)
         return {
           type: r.type,
@@ -124,7 +124,7 @@ export function buildScene(doc: FloorDocument): Scene {
   }
 
   const blocks: SceneBlock[] = visible.furniture
-    ? Object.values(doc.blocks).filter((b) => !isStructural(b)).map((b) => ({ block: b, transform: blockTransform(b), paths: blockSymbol(b.kind, b.width, b.depth) }))
+    ? Object.values(doc.blocks).filter((b) => !isStructural(b)).map((b) => ({ block: b, transform: blockTransform(b), paths: blockSymbol(b.kind, b.width, b.depth, b.params) }))
     : []
 
   const dimensions: SceneDimension[] = []

@@ -3,11 +3,10 @@ import type { Vec2 } from '../model/types'
 import type { SnapResult } from '../geometry/snap'
 import { add, dist, norm, scale, sub } from '../geometry/vec'
 import { polygonArea } from '../geometry/polygon'
-import { newId } from '../model/ids'
 import { formatLength, formatArea } from '../model/units'
-import { nextRoomName } from '../model/rooms'
+import { createRoom } from './room-walls'
 
-const HINT = 'Click points · type a length + Enter · Shift = 45° lock · click first point / Enter / double-click to close · Backspace = undo point'
+const HINT = 'Click points · type a length + Enter · Shift = 15° steps · click first point / Enter / double-click to close · Backspace = undo point'
 
 /**
  * Room (polygon) tool. Click points (Shift locks angle), type the next edge length along the cursor
@@ -18,6 +17,7 @@ export const roomPolyTool: ToolDef = {
   id: 'room-poly',
   label: 'Room (polygon)',
   shortcut: 'Shift+R',
+  sheets: ['base', 'partitions'],
   icon: 'M4 18l3-12 10 2 3 10z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {
@@ -74,14 +74,7 @@ export const roomPolyTool: ToolDef = {
       const clean = pts.filter((p, i) => i === 0 || dist(p, pts[i - 1]!) > 0.5)
       if (clean.length > 1 && dist(clean[0]!, clean[clean.length - 1]!) < 0.5) clean.pop()
       if (clean.length < 3 || polygonArea(clean) < 1) return false
-      const doc = ctx.doc
-      const id = newId('r')
-      const name = nextRoomName([
-        ...Object.values(doc.rooms).map((r) => r.name),
-        ...Object.values(doc.roomMeta).map((m) => m.name),
-      ])
-      doc.transact('Draw room', (tx) => tx.set('rooms', id, { id, name, points: clean }))
-      ctx.sel.set([{ kind: 'rooms', id }])
+      createRoom(ctx, clean)
       reset()
       return true
     }

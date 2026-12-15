@@ -5,6 +5,7 @@ import { useDocumentStore } from '../stores/document'
 import { useToolStore } from '../stores/tool'
 import { formatLength } from '../model/units'
 import { keyLabel } from '../commands'
+import { SNAP_NAMES } from '../geometry/snap'
 import type { AutoDimLayers, Units } from '../model/types'
 import { AUTO_DIM_LAYERS } from '../model/defaults'
 import { useProjectPersistence } from '../persistence/project'
@@ -22,18 +23,7 @@ const coords = computed(() => {
   // display y upward (CAD convention)
   return `X ${formatLength(c.x, units.value)}   Y ${formatLength(-c.y, units.value)}`
 })
-const SNAP_LABEL: Record<string, string> = {
-  none: '—',
-  grid: 'Grid',
-  endpoint: 'Endpoint',
-  midpoint: 'Midpoint',
-  intersection: 'Intersection',
-  perpendicular: 'Perpendicular',
-  onwall: 'On wall',
-  angle: 'Angle',
-  extension: 'Extension',
-  tracking: 'Tracking',
-}
+const SNAP_LABEL = SNAP_NAMES
 const zoomInput = computed({
   get: () => view.zoomPercent,
   set: (v: number) => v > 0 && view.setZoomPercent(v),

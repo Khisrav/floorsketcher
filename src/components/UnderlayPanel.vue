@@ -38,7 +38,7 @@ const toggleTool = (id: 'underlay-calibrate' | 'underlay-move') => engine.setToo
   <div>
     <div class="panel-title">Underlay</div>
     <div v-if="!u" class="px-3">
-      <button class="btn w-full justify-center" title="Trace over a scanned plan (PNG, JPEG…)" @click="pickUnderlayFile">Import image…</button>
+      <button class="btn w-full justify-center" title="Trace over a scanned plan (PNG, JPEG, WebP or a PDF page)" @click="pickUnderlayFile">Import image or PDF…</button>
       <p class="pt-1.5 text-[11px] leading-snug text-slate-400">Put a scanned plan under the drawing, set its scale from a known length, then trace the walls.</p>
     </div>
     <template v-else>

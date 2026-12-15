@@ -3,6 +3,23 @@ import type { WallGraph } from './walls'
 import { closestOnSegment, segmentIntersect } from './vec'
 import { intersectPaths, pathBounds, pathClosest, pathPoint, wallPath, type Path } from './arc'
 
+/** Readable names of snap kinds (status bar and the label beside the cursor). */
+export const SNAP_NAMES: Record<string, string> = {
+  none: '—',
+  grid: 'Grid',
+  endpoint: 'Endpoint',
+  midpoint: 'Midpoint',
+  intersection: 'Intersection',
+  perpendicular: 'Perpendicular',
+  onwall: 'On wall',
+  angle: 'Angle',
+  extension: 'Extension',
+  tracking: 'Tracking',
+}
+
+/** Shift locks drawing directions to multiples of this angle (spec 5.3). */
+export const ANGLE_STEP = 15
+
 export type SnapKind =
   | 'none'
   | 'grid'

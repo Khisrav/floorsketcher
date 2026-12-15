@@ -621,9 +621,10 @@ export function hitWallSegment(g: WallGraph, p: Vec2, tol: number): { wallId: Id
 }
 
 /** Is p inside the joined outline of some wall? returns top-most hit (last in iteration order). */
-export function hitWallOutline(outlines: Map<Id, WallOutline>, p: Vec2): Id | null {
+export function hitWallOutline(outlines: Map<Id, WallOutline>, p: Vec2, accept?: (id: Id) => boolean): Id | null {
   let hit: Id | null = null
-  for (const o of outlines.values()) {
+  for (const [oid, o] of outlines) {
+    if (accept && !accept(oid)) continue
     const poly = o.polygon
     let minX = Infinity
     let maxX = -Infinity

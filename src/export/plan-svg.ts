@@ -11,6 +11,7 @@ import type { FloorDocument } from '../model/types'
 import { buildScene, type Scene } from './scene'
 import { WALL_GROUPS, WALL_HATCH, type WallGroup } from '../model/defaults'
 import { hatchSegments } from '../geometry/polygon'
+import { OPEN_FOOTPRINT } from '../model/blocks'
 
 export type PlanScale = 50 | 100
 export type PaperChoice = 'fit' | 'A4' | 'A3'
@@ -47,6 +48,7 @@ const WALL_FILL: Record<WallGroup, string> = {
   exterior: '#111111',
   interior: '#333333',
   partition: '#555555',
+  parapet: '#777777',
   new: '#b45309',
   demolish: '#cc0000',
 }
@@ -154,10 +156,13 @@ function drawScene(s: Scene, scale: number): string {
     out.push('<g class="furniture">')
     for (const b of s.blocks) {
       out.push(`<g transform="${b.transform}">`)
+      const open = OPEN_FOOTPRINT.has(b.block.kind)
       b.paths.forEach((p, i) => {
         const filled = p.fill === 'stroke'
-        const fill = filled ? '#444' : i === 0 ? '#fff' : 'none'
-        out.push(`<path d="${p.d}" fill="${fill}" stroke="#444" stroke-width="${mm(i === 0 ? 0.25 : HAIR)}" stroke-linejoin="round"/>`)
+        const fill = filled ? '#444' : i === 0 && !open ? '#fff' : 'none'
+        const dash = p.dash || b.block.demolish ? ` stroke-dasharray="${mm(1.2)} ${mm(0.8)}"` : ''
+        const stroke = b.block.demolish ? '#cc0000' : '#444'
+        out.push(`<path d="${p.d}" fill="${fill}" stroke="${stroke}" stroke-width="${mm(i === 0 ? 0.25 : HAIR)}" stroke-linejoin="round"${dash}/>`)
       })
       out.push('</g>')
     }

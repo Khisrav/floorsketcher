@@ -112,7 +112,8 @@ describe('rotate / mirror', () => {
   })
 
   it('mirror flips door swing side on mirrored walls and toggles blocks', () => {
-    const items = selectAllRefs(doc)
+    // walls are edited on the base plan, the bed on the furniture sheet: select both explicitly
+    const items = [...selectAllRefs(doc), { kind: 'blocks' as const, id: 'b1' }]
     mirrorSelection(doc, items, 'vertical')
     expect(doc.openings.o1.side).toBe(-1)
     expect(doc.openings.o1.hinge).toBe('start')
@@ -193,7 +194,12 @@ describe('box selection', () => {
     const kinds = (rs: SelRef[], k: string) => rs.filter((r) => r.kind === k).map((r) => r.id).sort()
     expect(kinds(win, 'walls')).toEqual(['AB', 'DA', 'ED'])
     expect(kinds(win, 'openings')).toEqual(['o1'])
-    expect(kinds(win, 'blocks')).toEqual(['b1'])
+    // furniture is not selectable on the base plan: only on its own sheet
+    expect(kinds(win, 'blocks')).toEqual([])
+    doc.sheet = 'furniture'
+    expect(kinds(queryRect(doc, { x: -500, y: -500 }, { x: 4050, y: 3500 }, 'window'), 'blocks')).toEqual(['b1'])
+    expect(kinds(queryRect(doc, { x: -500, y: -500 }, { x: 4050, y: 3500 }, 'window'), 'walls')).toEqual([])
+    doc.sheet = 'base'
     expect(kinds(win, 'autoRoom')).toHaveLength(1)
     const cross = queryRect(doc, { x: 4200, y: 1000 }, { x: 3900, y: 1200 }, 'crossing')
     expect(kinds(cross, 'walls')).toEqual(['BE'])

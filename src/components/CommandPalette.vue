@@ -104,6 +104,7 @@ function onKey(e: KeyboardEvent) {
           </span>
           <span class="flex gap-1">
             <span v-for="k in commandKeys(c)" :key="k" class="kbd">{{ formatChord(k) }}</span>
+            <span v-if="c.hint && !commandKeys(c).length" class="kbd">{{ c.hint }}</span>
           </span>
         </li>
         <li v-if="!results.length" class="px-3 py-6 text-center text-slate-400">No matching commands</li>

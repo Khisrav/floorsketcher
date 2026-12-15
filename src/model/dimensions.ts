@@ -54,6 +54,11 @@ export function dimensionGeometry(d: Dimension): DimensionGeometry {
     const b = onLine[i + 1]
     labels.push({ at: scale(add(a, b), 0.5), value: dist(a, b), angle: ang })
   }
+  // chain total (spec MS-2): written once more, a text line further out from the measured points
+  if (d.showTotal && pts.length > 2) {
+    const out = d.offset < 0 ? -1 : 1
+    labels.push({ at: add(add(base, scale(dir, (tmin + tmax) / 2)), scale(normal, out * 330)), value: tmax - tmin, angle: ang })
+  }
   return { segments, ticks: onLine, labels, dir, normal }
 }
 

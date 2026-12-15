@@ -34,7 +34,7 @@ export function pickUnderlayFile() {
   if (!input) {
     input = document.createElement('input')
     input.type = 'file'
-    input.accept = 'image/*'
+    input.accept = 'image/*,application/pdf,.pdf'
     input.onchange = async () => {
       const f = input!.files?.[0]
       input!.value = ''

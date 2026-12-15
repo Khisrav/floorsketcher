@@ -27,6 +27,8 @@ import { wallLength } from '../model/ops'
 export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInstance {
   const preset = () => ctx.tools.openingPresets[kind]
   let hinge: 'start' | 'end' = 'start'
+  /** Swing side flipped against the cursor's side (Space cycles hinge and side). */
+  let flipSide = false
   let cur: Vec2 | null = null
   let ghost: Opening | null = null
 
@@ -53,12 +55,13 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
       offset: off,
       width,
       hinge: effHinge(),
-      side: sideOfWall(g, hit.wallId, cur),
+      side: (sideOfWall(g, hit.wallId, cur) * (flipSide ? -1 : 1)) as 1 | -1,
     }
     // store only what differs from the defaults
     if (p.height !== openingHeight({ kind })) o.height = p.height
     if (kind !== 'door' && p.sill !== openingSill({ kind })) o.sill = p.sill
     if (kind === 'door' && p.style !== 'single') o.style = p.style
+    if (kind === 'window' && p.windowStyle !== 'standard') o.windowStyle = p.windowStyle
     if (kind === 'niche' && p.depth > 0) o.depth = p.depth
     if (kind === 'window') o.side = roomSide(o) ?? o.side
     return o
@@ -123,6 +126,16 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
       })
       refresh()
     },
+    onSpaceTap() {
+      if (kind !== 'door') return false
+      // four swing options in turn: flip the hinge, then the side, then the hinge back, then the side
+      if (hinge === 'start' && !flipSide) hinge = 'end'
+      else if (hinge === 'end' && !flipSide) flipSide = true
+      else if (hinge === 'end' && flipSide) hinge = 'start'
+      else flipSide = false
+      refresh()
+      return true
+    },
     onKeyDown(e: KeyboardEvent) {
       queueMicrotask(refresh)
       if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -148,6 +161,7 @@ export const doorTool: ToolDef = {
   id: 'door',
   label: 'Door',
   shortcut: 'D',
+  sheets: ['base', 'partitions'],
   icon: 'M5 20V4h8v16M13 4a12 12 0 0 1 6 12',
   hint: 'Click a wall to place a door · side of wall = swing side · Shift or F flips hinge · type width + Enter',
   create: (ctx) => createOpeningTool(ctx, 'door'),
@@ -157,6 +171,7 @@ export const nicheTool: ToolDef = {
   id: 'niche',
   label: 'Niche',
   shortcut: 'Shift+N',
+  sheets: ['base'],
   icon: 'M3 7h18v10H3zM9 17v-5h6v5',
   hint: 'Click a wall face to cut a niche into it · set width, height and depth above · type width + Enter',
   create: (ctx) => createOpeningTool(ctx, 'niche'),

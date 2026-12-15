@@ -13,6 +13,7 @@ import { copySelection, cutSelection, paste, pasteInPlace } from './model/clipbo
 import type { Units } from './model/types'
 import { patchUnderlay, pickUnderlayFile, removeUnderlay } from './composables/underlay'
 import { formatChord, keyOverrides, normalizeChord } from './keys'
+import { openSheets, stepSheet, type SheetId } from './model/sheets'
 
 export interface Command {
   id: string
@@ -28,6 +29,8 @@ export interface Command {
   repeat?: boolean
   /** Left out of the command palette (still bound to keys). */
   hidden?: boolean
+  /** Key sequence shown in the palette when the command has no chord ("G 1"). */
+  hint?: string
 }
 
 /** Export actions are registered by the export module (keeps this file dependency-light). */
@@ -75,6 +78,12 @@ export function useCommands(): Command[] {
     if (tools.active !== 'select') engine.setTool('select')
   }
   const viewCenter = () => ({ x: view.size.width / 2, y: view.size.height / 2 })
+  /** Open a sheet's library, optionally at a category. */
+  const openLibrary = (sheet: SheetId, category?: string) => {
+    engine.switchSheet(sheet)
+    tools.libraryCategory = category ?? null
+    tools.libraryOpen = true
+  }
 
   const nudges: Command[] = []
   const DIRS = [
@@ -110,7 +119,19 @@ export function useCommands(): Command[] {
       keys: t.shortcut ? [t.shortcut] : [],
       run: () => engine.setTool(t.id),
     })),
-    { id: 'tool.library', title: 'Furniture library…', group: 'Tools', keys: ['F'], run: () => (tools.libraryOpen = true) },
+    { id: 'tool.library', title: 'Furniture library…', group: 'Tools', keys: ['F'], run: () => openLibrary('furniture') },
+    { id: 'tool.plumbing', title: 'Plumbing library…', group: 'Tools', keys: ['J'], run: () => openLibrary('plumbing') },
+    { id: 'tool.utilities', title: 'Risers and utilities…', group: 'Tools', keys: ['U'], run: () => openLibrary('base', 'utilities') },
+    ...openSheets().map<Command>((s, i) => ({
+      id: 'sheet.' + s.id,
+      title: `Sheet: ${s.label} (${s.ru})`,
+      group: 'Sheets',
+      run: () => engine.switchSheet(s.id),
+      // "G then 1–6" is handled by the keyboard; these keys show in the palette
+      hint: `G ${i + 1}`,
+    })),
+    { id: 'sheet.prev', title: 'Previous sheet', group: 'Sheets', keys: ['['], run: () => engine.switchSheet(stepSheet(doc.sheet, -1)) },
+    { id: 'sheet.next', title: 'Next sheet', group: 'Sheets', keys: [']'], run: () => engine.switchSheet(stepSheet(doc.sheet, 1)) },
 
     // ---- edit ----
     { id: 'edit.undo', title: 'Undo', group: 'Edit', keys: ['Ctrl+Z'], repeat: true, run: doc.undo },
@@ -141,8 +162,8 @@ export function useCommands(): Command[] {
     { id: 'edit.selectAll', title: 'Select all', group: 'Edit', keys: ['Ctrl+A'], run: () => (toSelect(), sel.set(selectAllRefs(doc))) },
     { id: 'edit.delete', title: 'Delete selection', group: 'Edit', keys: ['Delete', 'Backspace'], enabled: hasSel, run: () => deleteSelection(doc, sel.items) },
     { id: 'edit.deselect', title: 'Clear selection', group: 'Edit', keys: ['Escape'], run: sel.clear },
-    { id: 'edit.rotateL15', title: 'Rotate selection 15° counter-clockwise', group: 'Edit', keys: ['['], repeat: true, enabled: selecting, run: () => rotateSelection(doc, sel.items, 15) },
-    { id: 'edit.rotateR15', title: 'Rotate selection 15° clockwise', group: 'Edit', keys: [']'], repeat: true, enabled: selecting, run: () => rotateSelection(doc, sel.items, -15) },
+    { id: 'edit.rotateL15', title: 'Rotate selection 15° counter-clockwise', group: 'Edit', keys: ['Alt+['], repeat: true, enabled: selecting, run: () => rotateSelection(doc, sel.items, 15) },
+    { id: 'edit.rotateR15', title: 'Rotate selection 15° clockwise', group: 'Edit', keys: ['Alt+]'], repeat: true, enabled: selecting, run: () => rotateSelection(doc, sel.items, -15) },
     { id: 'edit.rotateL', title: 'Rotate selection 90° counter-clockwise', group: 'Edit', keys: ['Shift+['], enabled: hasSel, run: () => rotateSelection(doc, sel.items, 90) },
     { id: 'edit.rotateR', title: 'Rotate selection 90° clockwise', group: 'Edit', keys: ['Shift+]'], enabled: hasSel, run: () => rotateSelection(doc, sel.items, -90) },
     { id: 'edit.mirrorH', title: 'Mirror selection left ↔ right', group: 'Edit', keys: ['Shift+H'], enabled: hasSel, run: () => mirrorSelection(doc, sel.items, 'horizontal') },

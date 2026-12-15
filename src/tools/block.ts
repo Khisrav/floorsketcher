@@ -1,11 +1,15 @@
 import type { ToolContext, ToolDef, ToolInstance, ToolPointer } from './types'
-import type { Block, Vec2 } from '../model/types'
+import type { Block, BlockKind, Vec2 } from '../model/types'
 import { blockCorners } from '../model/blocks'
 import { newId } from '../model/ids'
 import { pathOfWall, pathTangent } from '../geometry/arc'
 import { hitWallSegment } from '../geometry/walls'
+import { BLOCK_DEFAULTS } from '../model/defaults'
+import { CATALOG, templateOf } from '../model/catalog'
 
 const WALL_SNAP = 600
+/** Kinds that are not pushed against walls (floor openings, beams across a room, stairs in a void). */
+const FREE_KINDS: ReadonlySet<BlockKind> = new Set(['floorHole', 'beam', 'column'])
 
 /**
  * Furniture tool: ghost follows the snapped cursor; near a wall (<= 600 mm) the block rotates so its
@@ -17,7 +21,7 @@ export const blockTool: ToolDef = {
   label: 'Furniture',
   shortcut: undefined,
   icon: 'M4 10h16v8H4zM6 10V7h12v3',
-  hint: 'Click to place furniture · [ ] rotate 15° · Tab rotate 90° · Alt = ignore walls · Esc to stop',
+  hint: 'Click to place · [ ] rotate 15° · Space or Tab rotate 90° · Alt = ignore walls · Esc to stop',
   create(ctx: ToolContext): ToolInstance {
     let rot = 0
     let cursor: Vec2 | null = null
@@ -25,7 +29,7 @@ export const blockTool: ToolDef = {
 
     function place(world: Vec2): Pick<Block, 'x' | 'y' | 'rotation'> {
       const size = ctx.tools.blockItem
-      if (!alt) {
+      if (!alt && !FREE_KINDS.has(size.kind)) {
         const hit = hitWallSegment(ctx.doc.graph, world, WALL_SNAP)
         if (hit) {
           const w = ctx.doc.walls[hit.wallId]!
@@ -70,16 +74,26 @@ export const blockTool: ToolDef = {
       onPointerDown(e: ToolPointer) {
         if (e.button !== 0) return
         alt = e.alt
-        const { kind, name, width, depth } = ctx.tools.blockItem
+        const { kind, name, width, depth, params } = ctx.tools.blockItem
         const pl = place(e.world)
         const id = newId('b')
-        ctx.doc.transact('Add furniture', (tx) => tx.set('blocks', id, { id, kind, name, ...pl, width, depth, mirrored: false }))
+        // a catalogue template may preset the height (boxes) next to the kind's own params
+        const { height, ...rest } = params ?? {}
+        const block: Block = { id, kind, name, ...pl, width, depth, mirrored: false }
+        if (typeof height === 'number') block.height = height
+        if (Object.keys(rest).length) block.params = rest
+        ctx.doc.transact(`Add ${name || BLOCK_DEFAULTS[kind].label}`, (tx) => tx.set('blocks', id, block))
+      },
+      onSpaceTap() {
+        rot = (rot + 90) % 360
+        draw()
+        return true
       },
       onKeyDown(e: KeyboardEvent) {
         if (e.ctrlKey || e.metaKey) return false
         let d = 0
-        if (e.key === '[') d = -15
-        else if (e.key === ']') d = 15
+        if (e.code === 'BracketLeft') d = -15
+        else if (e.code === 'BracketRight') d = 15
         else if (e.key === 'Tab') d = e.shiftKey ? -90 : 90
         else return false
         rot = (((rot + d) % 360) + 360) % 360
@@ -98,3 +112,31 @@ export const blockTool: ToolDef = {
     }
   },
 }
+
+/**
+ * A toolbar tool that places one catalogue item with the block tool (spec 15.2: C column, Shift+B
+ * beam, S stairs, B plasterboard box). The item can be swapped in the library while it is active.
+ */
+function placeTool(def: Omit<ToolDef, 'create' | 'hint'> & { item: string }): ToolDef {
+  return {
+    ...def,
+    hint: blockTool.hint,
+    create(ctx) {
+      const inner = blockTool.create(ctx)
+      return {
+        ...inner,
+        activate() {
+          const it = CATALOG.find((i) => i.id === def.item)
+          if (it) ctx.tools.blockItem = templateOf(it)
+          inner.activate?.()
+        },
+      }
+    },
+  }
+}
+
+export const columnTool = placeTool({ id: 'column', label: 'Column', shortcut: 'C', sheets: ['base'], item: 'structure/column-200', icon: 'M7 4h10v16H7zM7 4l10 16M17 4L7 20' })
+export const beamTool = placeTool({ id: 'beam', label: 'Ceiling beam', shortcut: 'Shift+B', sheets: ['base'], item: 'structure/ceiling-beam-200', icon: 'M3 9h18v6H3z' })
+export const stairsTool = placeTool({ id: 'stairs', label: 'Stairs', shortcut: 'S', sheets: ['base'], item: 'structure/stairs-straight-900', icon: 'M5 4h14v16H5zM5 8h14M5 12h14M5 16h14' })
+export const floorHoleTool = placeTool({ id: 'floor-hole', label: 'Floor opening', sheets: ['base'], item: 'structure/floor-opening', icon: 'M4 4h16v16H4zM4 4l16 16M20 4L4 20' })
+export const boxTool = placeTool({ id: 'box', label: 'Plasterboard box', shortcut: 'B', sheets: ['partitions'], item: 'boxes/plasterboard-box', icon: 'M5 5h14v14H5zM5 5l14 14' })

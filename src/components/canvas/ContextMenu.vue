@@ -111,7 +111,7 @@ const groups = computed<Action[][]>(() => {
             { label: 'Move underlay', run: () => engine.setTool('underlay-move') },
             { label: u.visible ? 'Hide underlay' : 'Show underlay', run: () => patchUnderlay('Toggle underlay', { visible: !u.visible }) },
           ]
-        : [{ label: 'Import underlay image…', run: pickUnderlayFile }],
+        : [{ label: 'Import underlay image or PDF…', run: pickUnderlayFile }],
     )
     return out
   }

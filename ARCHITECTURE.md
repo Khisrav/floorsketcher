@@ -75,6 +75,26 @@ whole project, and `doc.load(FloorDocument)` wraps a single plan into a one-leve
 
 Groups (`Group`, `doc.groups`) and `groupId` on entities are in the model; grouping behaviour comes in stage 3.
 
+## Sheets (`src/model/sheets.ts`)
+
+One plan seen through six views (spec 5.6): `doc.sheet` is the open one. `blockCategory` / `wallCategory` /
+`openingCategory` sort every object into a category (base walls, demolish marks, new walls, structure,
+utilities, boxes, furniture, plumbing, rooms); `MATRIX` says whether each sheet edits, shows, dims or hides
+it (`refState`, `canEditOn`). Hit testing, box selection and select-all only take editable objects; the canvas
+layers skip hidden ones and draw dimmed ones at `DIM_OPACITY`; double-clicking a dimmed object calls
+`engine.openSheetOf`. Manual dimensions and notes carry a `sheet` (unset = every sheet). Tools list their
+`sheets`; picking another sheet's tool switches to it (`engine.switchSheet`). Automatic dimension categories
+are per sheet (`autoDimLayersFor`). The library lists the open sheet's catalogue categories.
+
+New walls take their status from the sheet (`newWallProps`: new on Partitions). Structure and utilities
+(columns, beams, stairs, floor openings, risers, ducts, radiators, panels) are `Block` kinds with `params`
+(column/stairs `shape`, stairs `treads`/`rise`, beam `drop`), a `demolish` flag and a `deduct` switch
+(`deductsFloor`, `deductsCeiling`). `stairsCalc` gives riser, tread and comfort warnings. Plan problems
+(`model/problems.ts`: gaps between open wall ends, overlapping or duplicate walls, openings that do not fit) are
+derived in `doc.problems`, drawn by `ProblemsLayer.vue` (with "Close gap") and listed in the side panel.
+Dimension points can be attached to wall corners (`Dimension.anchors`): the transaction moves them with the
+node and drops an anchor when the point is moved off it.
+
 ## Commands and keys (`src/commands.ts`, `src/keys.ts`)
 
 Every action is a `Command` (id, title, group, default `keys`, `enabled`, `run`). The keyboard

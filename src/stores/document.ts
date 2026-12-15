@@ -27,6 +27,9 @@ import { detectPlanRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
 import { computeAutoAnnotations } from '../model/autodims'
+import { findProblems } from '../model/problems'
+import { autoDimLayersFor } from '../model/defaults'
+import { blockCategory, stateOf, type SheetId } from '../model/sheets'
 
 const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks', 'groups']
 
@@ -87,6 +90,8 @@ export const useDocumentStore = defineStore('document', () => {
   const levelRevision = ref(0)
   let extras: ProjectExtras = { createdAt: new Date().toISOString(), priceBook: { prices: {}, quantityOverrides: {}, customLines: [] }, customItems: [], components: [] }
   const currentLevelKey = () => levelKey(activeVariantId.value, activeLevelId.value)
+  /** Sheet the plan is viewed through (spec 5.6). Interface state: not part of undo history. */
+  const sheet = ref<SheetId>('base')
 
   const nodes = records.nodes
   const walls = records.walls
@@ -146,6 +151,37 @@ export const useDocumentStore = defineStore('document', () => {
     set<C extends Collection>(coll: C, id: string, value: EntityOf<C>) {
       this.touch(coll, id)
       rawSet(coll, id, value)
+      if (coll === 'nodes') this.followNode(id)
+      else if (coll === 'dimensions') this.checkAnchors(id)
+    }
+    /** A dimension point moved away from its corner is no longer attached to it. */
+    private checkAnchors(id: string) {
+      const d = records.dimensions[id]
+      if (!d?.anchors) return
+      let changed = false
+      const anchors = d.anchors.map((nid, i) => {
+        const n = nid ? records.nodes[nid] : null
+        const p = d.points[i]
+        if (nid && (!n || !p || Math.abs(n.x - p.x) > 0.5 || Math.abs(n.y - p.y) > 0.5)) {
+          changed = true
+          return null
+        }
+        return nid ?? null
+      })
+      if (changed) rawSet('dimensions', id, { ...d, anchors: anchors.some(Boolean) ? anchors : undefined })
+    }
+    /** Dimension points attached to a wall corner move with it (spec MS-3). */
+    private followNode(nodeId: string) {
+      const n = records.nodes[nodeId]
+      if (!n) return
+      for (const did in records.dimensions) {
+        const d = records.dimensions[did]
+        if (!d.anchors?.includes(nodeId)) continue
+        const points = d.points.map((p, k) => (d.anchors![k] === nodeId ? { x: n.x, y: n.y } : p))
+        if (points.every((p, k) => p.x === d.points[k].x && p.y === d.points[k].y)) continue
+        this.touch('dimensions', did)
+        rawSet('dimensions', did, { ...d, points })
+      }
     }
     patch<C extends Collection>(coll: C, id: string, p: Partial<EntityOf<C>>) {
       const cur = records[coll][id]
@@ -478,15 +514,28 @@ export const useDocumentStore = defineStore('document', () => {
     return computeWallOutlines(graph)
   })
   const detectedRooms = computed(() => detectPlanRooms(graph, outlines.value))
-  /** Automatic dimensions and tags (empty when switched off). */
+  /** Plan problems: gaps between walls, overlaps, openings that do not fit (spec RM-2, RM-7, UI-8). */
+  const problems = computed(() => {
+    void graphRevision.value
+    void revision.value
+    return findProblems(graph, openings)
+  })
+  /** Blocks editable on the open sheet (their size tags are the ones worth showing there). */
+  const sheetBlocks = computed(() => {
+    void revision.value
+    const out: Record<string, EntityOf<'blocks'>> = {}
+    for (const id in blocks) if (stateOf(sheet.value, blockCategory(blocks[id])) === 'edit') out[id] = blocks[id]
+    return out
+  })
+  /** Automatic dimensions and tags of the open sheet (empty when switched off). */
   const autoAnnotations = computed(() =>
     computeAutoAnnotations({
       graph,
       outlines: outlines.value,
       detectedRooms: detectedRooms.value,
       openings,
-      blocks,
-      settings: settings.value,
+      blocks: sheetBlocks.value,
+      settings: { ...settings.value, autoDimLayers: autoDimLayersFor(settings.value, sheet.value) },
     }),
   )
 
@@ -511,6 +560,7 @@ export const useDocumentStore = defineStore('document', () => {
     revision,
     graphRevision,
     projectId,
+    sheet,
     groups: records.groups,
     assets,
     variants,
@@ -523,6 +573,7 @@ export const useDocumentStore = defineStore('document', () => {
     // derived
     outlines,
     detectedRooms,
+    problems,
     autoAnnotations,
     // edits
     begin,

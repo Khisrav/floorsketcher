@@ -15,12 +15,15 @@ import SelectionLayer from './SelectionLayer.vue'
 import OverlayLayer from './OverlayLayer.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import NotesLayer from './NotesLayer.vue'
+import ProblemsLayer from './ProblemsLayer.vue'
 import ContextMenu from './ContextMenu.vue'
 import RoomNameEditor from './RoomNameEditor.vue'
 import { useRoomLabels } from '../../composables/roomLabels'
 import { roomLabelBox } from '../../model/rooms'
 import { useSelectionStore } from '../../stores/selection'
 import ToolOptions from '../ToolOptions.vue'
+import { hitTest } from '../../tools/hittest'
+import { canEditOn } from '../../model/sheets'
 
 const view = useViewStore()
 const tools = useToolStore()
@@ -53,11 +56,13 @@ function onPointerDown(e: PointerEvent) {
     e.preventDefault()
     panning = { id: e.pointerId, ...local(e) }
     isPanning.value = true
+    if (view.spaceHeld) view.spacePanned = true
     return
   }
   engine.down(e, local(e))
 }
 function onPointerMove(e: PointerEvent) {
+  view.altHeld = e.altKey
   const p = local(e)
   if (panning && panning.id === e.pointerId) {
     view.panBy(p.x - panning.x, p.y - panning.y)
@@ -101,6 +106,14 @@ function onDblClick(e: MouseEvent) {
     return Math.abs(w.x - r.at.x) <= b.w / 2 && w.y >= r.at.y + b.top && w.y <= r.at.y + b.bottom
   })
   const hit = engine.ctx.hitTest(w)
+  if (!onLabel && (!hit || hit.kind === 'autoRoom' || hit.kind === 'rooms')) {
+    // a dimmed object of another sheet: open its sheet and select it (spec 5.6)
+    const other = hitTest(doc, w, view.px(6), undefined, false, true)
+    if (other && other.kind !== 'autoRoom' && other.kind !== 'rooms' && !canEditOn(doc, doc.sheet, other)) {
+      engine.openSheetOf(other)
+      return
+    }
+  }
   const target = onLabel ? { kind: onLabel.kind, id: onLabel.id } : hit && (hit.kind === 'rooms' || hit.kind === 'autoRoom') ? { kind: hit.kind, id: hit.id } : null
   if (!target) return
   sel.set([target])
@@ -165,6 +178,7 @@ onBeforeUnmount(() => ro?.disconnect())
         <SelectionLayer />
       </g>
       <NotesLayer />
+      <ProblemsLayer />
       <HandlesLayer />
       <OverlayLayer />
     </svg>

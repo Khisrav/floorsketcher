@@ -109,11 +109,17 @@ export const dimensionTool: ToolDef = {
       return add(o, scale(dir, dot(sub(p, o), dir)))
     }
 
+    /** Wall corner a snapped point sits on: the dimension stays attached to it (spec MS-3). */
+    const anchorOf = (r: SnapResult | null): string | null => (r && r.kind === 'endpoint' && r.nodeId ? r.nodeId : null)
+    let a0: string | null = null
+    let a1: string | null = null
+
     function createDim() {
       if (!p0 || !p1) return
       const c = lastCursor ? ctx.snap(lastCursor, { gridOnly: true }).point : p1
       const kind = kindFor(p0, p1, c)
-      const d: Dimension = { id: newId('dim'), kind, points: [p0, p1], offset: dimensionOffsetFor(kind, [p0, p1], c) }
+      const d: Dimension = { id: newId('dim'), kind, points: [p0, p1], offset: dimensionOffsetFor(kind, [p0, p1], c), sheet: ctx.doc.sheet }
+      if (a0 || a1) d.anchors = [a0, a1]
       ctx.doc.transact('Add dimension', (tx) => tx.set('dimensions', d.id, d))
       chainId = d.id
       phase = 'chain'
@@ -121,12 +127,15 @@ export const dimensionTool: ToolDef = {
       ctx.tools.hint = 'Click more points to extend the chain · Enter/Esc/double-click to finish'
     }
 
-    function extend(p: Vec2) {
+    function extend(p: Vec2, anchor: string | null) {
       const d = chainDim()
       if (!d) return reset()
       const np = chainPoint(d, p)
       if (dist(np, d.points[d.points.length - 1]) < 1) return
-      ctx.doc.transact('Extend dimension', (tx) => tx.patch('dimensions', d.id, { points: [...d.points, np] }))
+      // an aligned chain point projected off the corner is not on it: not attached
+      const on = anchor && dist(np, p) < 0.5 ? anchor : null
+      const anchors = d.anchors || on ? [...(d.anchors ?? d.points.map(() => null)), on] : undefined
+      ctx.doc.transact('Extend dimension', (tx) => tx.patch('dimensions', d.id, { points: [...d.points, np], ...(anchors ? { anchors } : {}) }))
     }
 
     return {
@@ -145,13 +154,14 @@ export const dimensionTool: ToolDef = {
           if (e.detail >= 2) return reset()
           const d = chainDim()
           const r = ctx.snap(e.world, { from: d?.points[d.points.length - 1] })
-          extend(r.point)
+          extend(r.point, anchorOf(r))
           refresh(e.world)
           return
         }
         if (phase === 'idle') {
           const r = ctx.snap(e.world)
           p0 = r.point
+          a0 = anchorOf(r)
           phase = 'second'
           ctx.tools.hint = 'Click second point · or type the distance + Enter'
           refresh(e.world)
@@ -160,6 +170,7 @@ export const dimensionTool: ToolDef = {
           const r = ctx.snap(e.world, { from: p0 })
           if (dist(p0, r.point) < 1) return
           p1 = r.point
+          a1 = anchorOf(r)
           phase = 'place'
           ctx.tools.hint = 'Move to place the dimension line, then click · Tab cycles kind'
           refresh(e.world)
@@ -178,6 +189,7 @@ export const dimensionTool: ToolDef = {
         const target = lastSnap?.point ?? lastCursor
         const dir = target && dist(target, p0) > 1e-6 ? norm(sub(target, p0)) : { x: 1, y: 0 }
         p1 = add(p0, scale(dir, mm))
+        a1 = null
         phase = 'place'
         ctx.tools.hint = 'Move to place the dimension line, then click'
         if (lastCursor) refresh(lastCursor)

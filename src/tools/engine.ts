@@ -4,13 +4,15 @@ import { useDocumentStore } from '../stores/document'
 import { useViewStore } from '../stores/view'
 import { useSelectionStore } from '../stores/selection'
 import { useToolStore } from '../stores/tool'
-import { snapPoint, constrainAngle, type SnapResult } from '../geometry/snap'
+import { ANGLE_STEP, snapPoint, constrainAngle, type SnapResult } from '../geometry/snap'
 import { formatLength, parseLength } from '../model/units'
 import { deg, dist } from '../geometry/vec'
 import { hitTest } from './hittest'
 import { autoDimsReadable } from '../model/autodims'
 import { TOOLS, toolById } from './registry'
 import type { SnapRequest, ToolContext, ToolId, ToolInstance, ToolPointer } from './types'
+import type { SelRef } from '../model/types'
+import { canEditOn, homeSheetOf, type SheetId } from '../model/sheets'
 
 const SNAP_PX = 10
 const HIT_PX = 6
@@ -44,8 +46,9 @@ function createEngine() {
   function snap(p: Vec2, req: SnapRequest = {}): SnapResult {
     const lock = req.angleLock ?? view.shiftHeld
     let r: SnapResult
-    if (!view.snapEnabled) {
-      const pt = lock && req.from ? constrainAngle(req.from, p, 45) : p
+    // Alt held suspends snapping (spec 5.2); the Shift angle lock still applies
+    if (!view.snapEnabled || view.altHeld) {
+      const pt = lock && req.from ? constrainAngle(req.from, p, ANGLE_STEP) : p
       r = { point: pt, kind: lock && req.from ? 'angle' : 'none' }
     } else {
       r = snapPoint({
@@ -58,7 +61,7 @@ function createEngine() {
           : { ...view.snapOptions, grid: view.snapOptions.grid && view.showGrid },
         from: req.from ?? null,
         angleLock: lock && !!req.from,
-        angleStepDeg: 45,
+        angleStepDeg: ANGLE_STEP,
         excludeNodes: req.excludeNodes,
         excludeWalls: req.excludeWalls,
         trackPoints: req.trackPoints,
@@ -114,7 +117,27 @@ function createEngine() {
   }
 
   let switching = false
+  /** Open another sheet (spec 5.6): keeps only the selection editable there and a tool it offers. */
+  function switchSheet(id: SheetId) {
+    if (doc.sheet === id) return
+    doc.sheet = id
+    sel.set(sel.items.filter((r) => canEditOn(doc, id, r)))
+    const t = toolById(tools.active)
+    if (t.sheets && !t.sheets.includes(id)) setTool('select')
+    tools.libraryOpen = false
+  }
+
+  /** Open the sheet an object is edited on and select it (double-click on a dimmed object). */
+  function openSheetOf(r: SelRef) {
+    switchSheet(homeSheetOf(doc, r))
+    if (tools.active !== 'select') setTool('select')
+    sel.set([r])
+  }
+
   function setTool(id: ToolId) {
+    const def = toolById(id)
+    // a tool of another sheet opens that sheet (spec UI-1)
+    if (def.sheets && !def.sheets.includes(doc.sheet)) switchSheet(def.sheets[0])
     if (id === tools.active || switching) return
     endQuickMeasure()
     switching = true
@@ -241,6 +264,11 @@ function createEngine() {
     const t = current()
     if (t.onKeyDown?.(e)) return true
     const accepting = t.acceptsNumeric?.() ?? false
+    // Tab after a typed length moves on to the angle: "3500" Tab "90" Enter (spec 5.3)
+    if (accepting && e.key === 'Tab' && !e.shiftKey && tools.input && !tools.input.includes('<')) {
+      tools.input += '<'
+      return true
+    }
     if (accepting && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (NUMERIC.test(e.key) || (tools.input && /^[mc]$/i.test(e.key))) {
         tools.input += e.key
@@ -290,5 +318,10 @@ function createEngine() {
     },
   )
 
-  return { ctx, tools: TOOLS, setTool, down, move, up, key, current, modReleased }
+  /** Space released without panning: let the tool use the tap. */
+  function spaceTap() {
+    return current().onSpaceTap?.() ?? false
+  }
+
+  return { ctx, tools: TOOLS, setTool, spaceTap, switchSheet, openSheetOf, down, move, up, key, current, modReleased }
 }

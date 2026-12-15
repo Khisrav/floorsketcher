@@ -1,11 +1,14 @@
 // Furniture & fixtures catalogue: sized, named variants of the drawn block kinds, grouped into
 // categories for the library panel, plus a token search (English names, Russian synonyms, sizes).
-import type { BlockKind } from './types'
+import type { Block, BlockKind } from './types'
 import { BLOCK_DEFAULTS } from './defaults'
+import type { SheetId } from './sheets'
 
 export interface CatalogCategory {
   id: string
   label: string
+  /** Sheet whose library lists this category. */
+  sheet: SheetId
   /** 24×24 stroke icon path. */
   icon: string
 }
@@ -18,6 +21,7 @@ export interface CatalogItem {
   name: string
   width: number
   depth: number
+  params?: Block['params']
 }
 
 /** What the block tool places next. */
@@ -26,22 +30,25 @@ export interface BlockTemplate {
   name: string
   width: number
   depth: number
+  params?: Block['params']
 }
 
 export const CATEGORIES: CatalogCategory[] = [
-  { id: 'living', label: 'Living room', icon: 'M4 10h16v8H4zM6 10V7h12v3M6 18v2M18 18v2' },
-  { id: 'bedroom', label: 'Bedroom', icon: 'M3 19V6M3 13h18v6M3 16h18M6 13v-2.5A1.5 1.5 0 0 1 7.5 9h2a1.5 1.5 0 0 1 1.5 1.5V13' },
-  { id: 'kitchen', label: 'Kitchen', icon: 'M4 3h16v18H4zM4 8h16M8 5.5h1M12 5.5h1M8 12h8v5H8z' },
-  { id: 'dining', label: 'Dining', icon: 'M3 10h18M6 10v9M18 10v9M8 6h8' },
-  { id: 'bathroom', label: 'Bathroom', icon: 'M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM6 12V6a2 2 0 0 1 4 0M7 19l-1 2M17 19l1 2' },
-  { id: 'office', label: 'Office', icon: 'M3 4h18v12H3zM8 20h8M12 16v4' },
-  { id: 'storage', label: 'Storage', icon: 'M5 3h14v18H5zM12 3v18M10 11v2M14 11v2' },
-  { id: 'decor', label: 'Decor', icon: 'M12 21v-8M12 13c0-4 3-7 7-7 0 4-3 7-7 7zM12 15c0-3-2.5-5.5-6-5.5 0 3 2.5 5.5 6 5.5zM8 21h8' },
-  { id: 'structure', label: 'Structure', icon: 'M4 20h4v-4h4v-4h4V8h4' },
+  { id: 'living', sheet: 'furniture', label: 'Living room', icon: 'M4 10h16v8H4zM6 10V7h12v3M6 18v2M18 18v2' },
+  { id: 'bedroom', sheet: 'furniture', label: 'Bedroom', icon: 'M3 19V6M3 13h18v6M3 16h18M6 13v-2.5A1.5 1.5 0 0 1 7.5 9h2a1.5 1.5 0 0 1 1.5 1.5V13' },
+  { id: 'kitchen', sheet: 'furniture', label: 'Kitchen', icon: 'M4 3h16v18H4zM4 8h16M8 5.5h1M12 5.5h1M8 12h8v5H8z' },
+  { id: 'dining', sheet: 'furniture', label: 'Dining', icon: 'M3 10h18M6 10v9M18 10v9M8 6h8' },
+  { id: 'bathroom', sheet: 'plumbing', label: 'Plumbing fixtures', icon: 'M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM6 12V6a2 2 0 0 1 4 0M7 19l-1 2M17 19l1 2' },
+  { id: 'office', sheet: 'furniture', label: 'Office', icon: 'M3 4h18v12H3zM8 20h8M12 16v4' },
+  { id: 'storage', sheet: 'furniture', label: 'Storage', icon: 'M5 3h14v18H5zM12 3v18M10 11v2M14 11v2' },
+  { id: 'decor', sheet: 'furniture', label: 'Decor', icon: 'M12 21v-8M12 13c0-4 3-7 7-7 0 4-3 7-7 7zM12 15c0-3-2.5-5.5-6-5.5 0 3 2.5 5.5 6 5.5zM8 21h8' },
+  { id: 'structure', sheet: 'base', label: 'Structure', icon: 'M4 20h4v-4h4v-4h4V8h4' },
+  { id: 'utilities', sheet: 'base', label: 'Risers and utilities', icon: 'M8 3v18M16 3v18M5 8h6M13 14h6' },
+  { id: 'boxes', sheet: 'partitions', label: 'Plasterboard boxes', icon: 'M4 4h16v16H4zM4 4l16 16M20 4L4 20' },
 ]
 
 // [kind, name, width, depth] per category
-type Row = [BlockKind, string, number, number]
+type Row = [BlockKind, string, number, number, Block['params']?]
 const ROWS: Record<string, Row[]> = {
   living: [
     ['sofa', 'Sofa, 2-seat', 1600, 900],
@@ -89,10 +96,6 @@ const ROWS: Record<string, Row[]> = {
     ['counter', 'Worktop 1800', 1800, 600],
     ['counter', 'Worktop 2400', 2400, 600],
     ['counter', 'Kitchen island', 1800, 900],
-    ['kitchenSink', 'Sink unit 600', 600, 600],
-    ['kitchenSink', 'Sink unit with drainer 800', 800, 600],
-    ['kitchenSink', 'Double sink 1000', 1000, 600],
-    ['kitchenSink', 'Double sink 1200', 1200, 600],
     ['stove', 'Hob', 600, 520],
     ['stove', 'Cooker 500', 500, 600],
     ['stove', 'Cooker 600', 600, 600],
@@ -117,6 +120,10 @@ const ROWS: Record<string, Row[]> = {
     ['dresser', 'Sideboard', 1600, 450],
   ],
   bathroom: [
+    ['kitchenSink', 'Sink unit 600', 600, 600],
+    ['kitchenSink', 'Sink unit with drainer 800', 800, 600],
+    ['kitchenSink', 'Double sink 1000', 1000, 600],
+    ['kitchenSink', 'Double sink 1200', 1200, 600],
     ['toilet', 'Toilet', 380, 650],
     ['toilet', 'Wall-hung toilet', 360, 540],
     ['bidet', 'Bidet', 380, 550],
@@ -168,21 +175,52 @@ const ROWS: Record<string, Row[]> = {
     ['rug', 'Runner rug', 2500, 800],
   ],
   structure: [
-    ['stairs', 'Stairs 900', 900, 3000],
-    ['stairs', 'Stairs 1000', 1000, 3500],
-    ['stairs', 'Stairs 1200', 1200, 4000],
+    ['column', 'Column 200', 200, 200],
     ['column', 'Column 300', 300, 300],
     ['column', 'Column 400', 400, 400],
-    ['column', 'Column 500', 500, 500],
-    ['box', 'Drywall box', 300, 300],
+    ['column', 'Round column 300', 300, 300, { shape: 'round' }],
+    ['column', 'Round column 400', 400, 400, { shape: 'round' }],
+    ['beam', 'Ceiling beam 200', 3000, 200, { drop: 300 }],
+    ['beam', 'Ceiling beam 400', 3000, 400, { drop: 400 }],
+    ['stairs', 'Stairs, straight 900', 900, 3000, { shape: 'straight', treads: 14 }],
+    ['stairs', 'Stairs, straight 1000', 1000, 3500, { shape: 'straight', treads: 16 }],
+    ['stairs', 'Stairs, 90° with landing', 2000, 2600, { shape: 'lLanding', treads: 15 }],
+    ['stairs', 'Stairs, 90° with winders', 1900, 2500, { shape: 'lWinder', treads: 15 }],
+    ['stairs', 'Stairs, 180° with landing', 2000, 2800, { shape: 'uLanding', treads: 16 }],
+    ['stairs', 'Stairs, 180° with winders', 1900, 2600, { shape: 'uWinder', treads: 16 }],
+    ['stairs', 'Spiral stairs', 1600, 1600, { shape: 'spiral', treads: 13 }],
+    ['stairs', 'Attic ladder', 700, 1200, { shape: 'ladder', treads: 10 }],
+    ['stairs', 'Lift', 1500, 1500, { shape: 'lift' }],
+    ['stairs', 'Floor hatch', 800, 800, { shape: 'hatch' }],
+    ['floorHole', 'Floor opening', 1000, 1000],
+    ['floorHole', 'Stair opening', 1000, 3000],
+  ],
+  utilities: [
+    ['shaft', 'Plumbing shaft', 200, 200],
+    ['waterRiser', 'Hot water riser', 100, 100, { use: 'hot' }],
+    ['waterRiser', 'Cold water riser', 100, 100, { use: 'cold' }],
+    ['sewerRiser', 'Sewer riser', 150, 150],
+    ['heatingRiser', 'Heating riser', 80, 80],
+    ['gasRiser', 'Gas riser', 80, 80],
+    ['ventDuct', 'Ventilation duct', 300, 300],
+    ['ventOutlet', 'Ventilation outlet', 200, 200],
+    ['radiator', 'Radiator 800', 800, 120],
+    ['radiator', 'Radiator 1200', 1200, 120],
+    ['electricPanel', 'Electrical panel', 300, 120],
+    ['gasHeater', 'Gas water heater', 400, 250],
+    ['gasMeter', 'Gas meter', 200, 150],
+  ],
+  boxes: [
+    ['box', 'Plasterboard box', 300, 300],
     ['box', 'Duct box', 200, 400],
+    ['box', 'Box behind wall-hung toilet', 600, 250, { height: 1200 }],
   ],
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 export const CATALOG: CatalogItem[] = CATEGORIES.flatMap((c) =>
-  (ROWS[c.id] ?? []).map(([kind, name, width, depth]) => ({ id: `${c.id}/${slug(name)}`, category: c.id, kind, name, width, depth })),
+  (ROWS[c.id] ?? []).map(([kind, name, width, depth, params]) => ({ id: `${c.id}/${slug(name)}`, category: c.id, kind, name, width, depth, ...(params ? { params } : {}) })),
 )
 
 /** Category each kind belongs to (where its first catalogue item is), for grouped kind pickers. */
@@ -224,7 +262,20 @@ const KIND_WORDS: Record<BlockKind, string> = {
   washer: 'laundry washing machine dryer стиральная машина сушильная',
   stairs: 'staircase steps лестница',
   column: 'pillar колонна пилон',
-  box: 'duct shaft короб гкл',
+  box: 'duct shaft plasterboard drywall короб гкл гипсокартонный инсталляция',
+  beam: 'girder ригель балка потолочный',
+  floorHole: 'opening hole void проём отверстие в полу',
+  shaft: 'stack riser шахта стояк сантехнический',
+  waterRiser: 'pipe гвс хвс водоснабжение стояк горячей холодной воды',
+  sewerRiser: 'drain soil stack канализация стояк канализационный',
+  heatingRiser: 'heating pipe отопление стояк',
+  gasRiser: 'gas pipe газ стояк газовый',
+  ventDuct: 'vent ventilation вентиляция вентиляционный короб канал',
+  ventOutlet: 'vent grille вентиляция решётка выход',
+  radiator: 'heater радиатор батарея отопление',
+  electricPanel: 'fuse board distribution щиток электрощит щит',
+  gasHeater: 'boiler geyser колонка газовая водонагреватель',
+  gasMeter: 'meter счётчик газовый',
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[×*]/g, 'x')
@@ -247,9 +298,12 @@ export function searchCatalog(query: string): CatalogItem[] {
   })
 }
 
-export function templateOf(it: Pick<CatalogItem, 'kind' | 'name' | 'width' | 'depth'>): BlockTemplate {
-  return { kind: it.kind, name: it.name, width: it.width, depth: it.depth }
+export function templateOf(it: Pick<CatalogItem, 'kind' | 'name' | 'width' | 'depth' | 'params'>): BlockTemplate {
+  return { kind: it.kind, name: it.name, width: it.width, depth: it.depth, ...(it.params ? { params: { ...it.params } } : {}) }
 }
+
+/** Categories listed in a sheet's library. */
+export const categoriesOf = (sheet: SheetId) => CATEGORIES.filter((c) => c.sheet === sheet || (sheet === 'plumbing' && c.id === 'utilities'))
 
 /** Display name of a placed block: its catalogue name, else the kind's label. */
 export const blockName = (b: { kind: BlockKind; name?: string }) => b.name || BLOCK_DEFAULTS[b.kind].label

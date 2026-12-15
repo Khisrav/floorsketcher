@@ -5,13 +5,13 @@ import type { Block, Id, Opening, Vec2 } from './types'
 import type { WallGraph } from '../geometry/walls'
 import type { UnifiedRoom } from './rooms'
 import { openingFrame } from './openings'
-import { blockHeight, isStructural, openingHeight, roomAreaFactor } from './defaults'
+import { deductsCeiling, deductsFloor, openingArea, roomAreaFactor, type AreaFactors } from './defaults'
 import { pointInPolygon, polygonArea } from '../geometry/polygon'
 import { add, scale } from '../geometry/vec'
-import { blockCorners } from './blocks'
+import { blockOutline } from './blocks'
 
 export interface RoomQuantities {
-  /** Clear floor area (mm²): the room minus columns and drywall boxes standing in it. */
+  /** Clear floor area (mm²): the room minus columns, ducts, floor openings and full-height boxes (each switchable). */
   floor: number
   /** Ceiling area (mm²): the room minus columns and boxes that reach the ceiling. */
   ceiling: number
@@ -65,17 +65,20 @@ export function roomQuantities(
   let ceiling = area
   for (const id in blocks) {
     const b = blocks[id]
-    if (!isStructural(b) || !pointInPolygon(b, polygon)) continue
-    const fp = polygonArea(blockCorners(b))
-    floor -= fp
-    if (blockHeight(b, height) >= height) ceiling -= fp
+    if (!pointInPolygon(b, polygon)) continue
+    const toFloor = deductsFloor(b, height)
+    const toCeiling = deductsCeiling(b, height)
+    if (!toFloor && !toCeiling) continue
+    const fp = polygonArea(blockOutline(b))
+    if (toFloor) floor -= fp
+    if (toCeiling) ceiling -= fp
   }
   let open = 0
   let doorWidth = 0
   let doors = 0
   let windows = 0
   for (const o of openingsOfRoom(polygon, graph, openings)) {
-    open += o.width * Math.min(openingHeight(o), height)
+    open += openingArea(o, height)
     if (o.kind === 'door') {
       doorWidth += o.width
       doors++
@@ -105,13 +108,13 @@ export interface PlanTotals {
 }
 
 /** Area totals of the plan. Zones are parts of other rooms and are left out. */
-export function planTotals(rooms: Pick<UnifiedRoom, 'type' | 'area'>[]): PlanTotals {
+export function planTotals(rooms: Pick<UnifiedRoom, 'type' | 'area'>[], factors?: AreaFactors): PlanTotals {
   const t: PlanTotals = { rooms: 0, outdoor: 0, counted: 0 }
   for (const r of rooms) {
     if (r.type === 'zone') continue
     if (r.type === 'room') t.rooms += r.area
     else t.outdoor += r.area
-    t.counted += r.area * roomAreaFactor(r.type)
+    t.counted += r.area * roomAreaFactor(r.type, factors)
   }
   return t
 }

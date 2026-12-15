@@ -35,7 +35,7 @@ export const textTool: ToolDef = {
         if (!value) doc.transact('Delete text', (tx) => tx.remove('texts', id))
         else if (value !== t.text) doc.transact('Edit text', (tx) => tx.patch('texts', id, { text: value }))
       } else if (value) {
-        const t: TextNote = { id: newId('txt'), x: pos.x, y: pos.y, text: value, size: TEXT_DEFAULT_SIZE, rotation: 0 }
+        const t: TextNote = { id: newId('txt'), x: pos.x, y: pos.y, text: value, size: TEXT_DEFAULT_SIZE, rotation: 0, sheet: doc.sheet }
         doc.transact('Add text', (tx) => tx.set('texts', t.id, t))
         ctx.sel.set([{ kind: 'texts', id: t.id }])
       }

@@ -69,7 +69,7 @@ export function generateDxf(doc: FloorDocument): string {
   // make sure every layer exists (and shows up in the LAYER table)
   for (const l of DXF_LAYERS) models[l] = { layer: l, models: {} }
 
-  const WALL_LAYER: Record<WallGroup, string> = { exterior: 'WALLS', interior: 'WALLS', partition: 'WALLS', new: 'WALLS_NEW', demolish: 'WALLS_DEMOLISH' }
+  const WALL_LAYER: Record<WallGroup, string> = { exterior: 'WALLS', interior: 'WALLS', partition: 'WALLS', parapet: 'WALLS', new: 'WALLS_NEW', demolish: 'WALLS_DEMOLISH' }
   const hatch = (poly: Vec2[], g: WallGroup, name: string) => {
     const h = WALL_HATCH[g]
     if (!scene.hatch || !h) return

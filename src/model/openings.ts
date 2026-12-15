@@ -279,6 +279,7 @@ function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   const ht = f.thickness / 2
   const w = f.width
   const s = o.side // interior (room) side
+  const style = o.windowStyle ?? 'standard'
   const F = windowFrameDepth(f.thickness)
   const reveal = o.reveal !== undefined && o.reveal > 0 ? Math.min(o.reveal, f.thickness - F) : ht - F / 2
   const fi = s * (ht - reveal) // interior face of the frame
@@ -286,6 +287,12 @@ function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   const splay = Math.tan(((Math.min(Math.max(o.revealAngle ?? 0, 0), 60)) * Math.PI) / 180) * reveal
   const inner = s * ht
   const outer = -s * ht
+  const arcs: SymbolArc[] = []
+  if (style === 'opening') {
+    // a plain hole: straight jambs and the faces only
+    const lines = [seg(at(f, 0, outer), at(f, 0, inner)), seg(at(f, w, outer), at(f, w, inner))]
+    return { kind: o.kind, cut: f.rect, lines, arcs }
+  }
   const lines: SymbolLine[] = [
     // jambs: straight outside the frame, splayed between the frame and the room
     seg(at(f, 0, outer), at(f, 0, fi)),
@@ -299,8 +306,36 @@ function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
     // outside face (drip)
     ...run(f, 0, w, outer),
   ]
+  /** A glazed leaf hinged at along-position `a0`, `len` long, opening into the room towards `d`. */
+  const leaf = (a0: number, d: number, len: number) => {
+    const hinge = at(f, a0, fi)
+    const free = at(f, a0 + d * len, fi)
+    const L = dist(hinge, free)
+    const u = scale(sub(free, hinge), 1 / L)
+    const tip = add(hinge, scale(perp(u), d * s * L))
+    lines.push(seg(hinge, tip))
+    arcs.push(quarter(hinge, tip, free))
+  }
+  // panel divisions across the frame
+  const panels = style === 'french4' ? 4 : Math.max(1, Math.round(o.panels ?? 1))
+  for (let i = 1; i < panels; i++) lines.push(seg(at(f, (w * i) / panels, fi), at(f, (w * i) / panels, fe)))
+  if (style === 'balconyBlock') {
+    // the door part on the hinge side, swinging into the room; a mullion between door and window
+    const dw = Math.min(o.doorWidth ?? 800, w - 100)
+    const atStart = o.hinge === 'start'
+    const m = atStart ? dw : w - dw
+    lines.push(seg(at(f, m, fi), at(f, m, fe)))
+    leaf(atStart ? 0 : w, atStart ? 1 : -1, dw)
+  } else if (style === 'frenchHinged') {
+    leaf(0, 1, w / 2)
+    leaf(w, -1, w / 2)
+  } else if (style === 'frenchSliding') {
+    // two panels overlapping in the middle, one in front of the other
+    const mid = (fi + fe) / 2
+    lines.push(...run(f, w * 0.05, w * 0.55, mid + s * F * 0.25), ...run(f, w * 0.45, w * 0.95, mid - s * F * 0.25))
+  }
   const sd = o.sillDepth ?? 0
-  if (sd > 0) {
+  if (sd > 0 && style !== 'frenchHinged' && style !== 'frenchSliding' && style !== 'french4') {
     const over = 40 // the board runs a little past the reveals
     const a0 = -splay - over
     const a1 = w + splay + over
@@ -309,7 +344,7 @@ function windowSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {
   }
   lines.push(...run(f, -splay, w + splay, inner))
   const cut = [...frameRun(f, 0, w, outer), at(f, w, fi), ...frameRun(f, w + splay, -splay, inner), at(f, 0, fi)]
-  return { kind: o.kind, cut, lines, arcs: [] }
+  return { kind: o.kind, cut, lines, arcs }
 }
 
 function nicheSymbol(f: OpeningFrame, o: Opening): OpeningSymbol {

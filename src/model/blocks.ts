@@ -8,7 +8,12 @@ export interface SymbolPath {
   d: string
   /** 'none' (default): outline only. 'stroke': filled with the stroke colour (dots). */
   fill?: 'none' | 'stroke'
+  /** Drawn dashed (objects above the cut plane: beams, raised parts). */
+  dash?: boolean
 }
+
+/** Kinds whose footprint is not filled (they hang above, or are holes): only their outline is drawn. */
+export const OPEN_FOOTPRINT: ReadonlySet<BlockKind> = new Set(['beam'])
 
 const n = (v: number) => String(Math.round(v * 10) / 10)
 
@@ -57,7 +62,7 @@ function between(a: number, b: number, step: number, max = 60): number[] {
 
 /** SVG path data of the symbol for a block, centred at (0,0). The first path is the footprint
  * (the w×d rectangle, or the real outline of round / L-shaped items), drawn filled so it hides what lies below. */
-export function blockSymbol(kind: BlockKind, width: number, depth: number): SymbolPath[] {
+export function blockSymbol(kind: BlockKind, width: number, depth: number, params?: Block['params']): SymbolPath[] {
   const w = Math.max(1, width)
   const d = Math.max(1, depth)
   const hx = w / 2
@@ -379,20 +384,10 @@ export function blockSymbol(kind: BlockKind, width: number, depth: number): Symb
       out.push({ d: rect(-hx + w * 0.08, -hy + d * 0.05, w * 0.25, d * 0.08) })
       break
     }
-    case 'stairs': {
-      // straight flight; the arrow points up the stairs (towards the back)
-      const k = Math.max(2, Math.min(60, Math.round(d / 280)))
-      const step = d / k
-      for (let i = 1; i < k; i++) out.push({ d: line(-hx, -hy + i * step, hx, -hy + i * step) })
-      const a = Math.min(w * 0.12, step * 0.8, 120)
-      const y0 = hy - step / 2
-      const y1 = -hy + step / 2
-      out.push({ d: line(0, y0, 0, y1) })
-      out.push({ d: `M${n(-a)} ${n(y1 + a)}L0 ${n(y1)}L${n(a)} ${n(y1 + a)}` })
-      out.push({ d: ellipse(0, y0, a * 0.3, a * 0.3), fill: 'stroke' })
-      break
-    }
+    case 'stairs':
+      return stairsSymbol(w, d, params)
     case 'column': {
+      if (params?.shape === 'round') return [{ d: ellipse(0, 0, hx, hy) }]
       // a few hatch lines (the canvas and print draw columns with the wall hatch instead)
       const k = m / 4
       for (let t = -w - d; t <= w + d; t += k) {
@@ -401,11 +396,220 @@ export function blockSymbol(kind: BlockKind, width: number, depth: number): Symb
       }
       break
     }
+    case 'beam':
+      out[0] = { d: rect(-hx, -hy, w, d), dash: true }
+      out.push({ d: line(-hx, 0, hx, 0), dash: true })
+      break
+    case 'floorHole':
+      out.push({ d: line(-hx, -hy, hx, hy) }, { d: line(hx, -hy, -hx, hy) }, { d: rect(-hx + m * 0.08, -hy + m * 0.08, w - m * 0.16, d - m * 0.16), dash: true })
+      break
+    case 'shaft':
+      out.push({ d: rect(-hx + m * 0.12, -hy + m * 0.12, w - m * 0.24, d - m * 0.24) }, { d: ellipse(0, 0, m * 0.22, m * 0.22) })
+      break
+    case 'waterRiser':
+      out[0] = { d: ellipse(0, 0, hx, hy) }
+      if (params?.use === 'hot') out.push({ d: ellipse(0, 0, m * 0.25, m * 0.25), fill: 'stroke' })
+      else out.push({ d: line(-hx * 0.6, 0, hx * 0.6, 0) }, { d: line(0, -hy * 0.6, 0, hy * 0.6) })
+      break
+    case 'sewerRiser':
+      out[0] = { d: ellipse(0, 0, hx, hy) }
+      out.push({ d: ellipse(0, 0, m * 0.3, m * 0.3) }, { d: ellipse(0, 0, m * 0.12, m * 0.12), fill: 'stroke' })
+      break
+    case 'heatingRiser':
+      out[0] = { d: ellipse(0, 0, hx, hy) }
+      out.push({ d: line(-hx * 0.7, 0, hx * 0.7, 0) })
+      break
+    case 'gasRiser':
+      out[0] = { d: ellipse(0, 0, hx, hy) }
+      out.push({ d: line(-hx * 0.7, hy * 0.7, hx * 0.7, -hy * 0.7) }, { d: line(-hx * 0.7, -hy * 0.7, hx * 0.7, hy * 0.7) })
+      break
+    case 'ventDuct':
+      out.push({ d: rect(-hx + m * 0.1, -hy + m * 0.1, w - m * 0.2, d - m * 0.2) }, { d: line(-hx + m * 0.1, hy - m * 0.1, hx - m * 0.1, -hy + m * 0.1) })
+      break
+    case 'ventOutlet':
+      for (const y of between(-hy, hy, d / 4, 8)) out.push({ d: line(-hx + w * 0.15, y, hx - w * 0.15, y) })
+      break
+    case 'radiator':
+      for (const x of between(-hx, hx, Math.min(80, w / 4), 40)) out.push({ d: line(x, -hy, x, hy) })
+      break
+    case 'electricPanel':
+      out.push({ d: poly([[w * 0.05, -hy * 0.75], [-w * 0.08, d * 0.04], [w * 0.06, -d * 0.04], [-w * 0.05, hy * 0.75]], false) })
+      break
+    case 'gasHeater':
+      out.push({ d: ellipse(0, hy * 0.15, m * 0.28, m * 0.28) }, { d: rect(-hx * 0.5, -hy * 0.8, w * 0.5, d * 0.18) })
+      break
+    case 'gasMeter':
+      out.push({ d: ellipse(0, 0, m * 0.3, m * 0.3) }, { d: line(0, 0, m * 0.2, -m * 0.15) })
+      break
     case 'box':
       out.push({ d: line(-hx, -hy, hx, hy) }, { d: line(hx, -hy, -hx, hy) })
       break
   }
   return out
+}
+
+/** Walking-line arrow along a polyline: the line, a dot at the start and an arrowhead at the end. */
+function walkLine(pts: [number, number][], a: number): SymbolPath[] {
+  const out: SymbolPath[] = [{ d: poly(pts, false) }]
+  const [x0, y0] = pts[0]!
+  out.push({ d: ellipse(x0, y0, a * 0.3, a * 0.3), fill: 'stroke' })
+  const [xa, ya] = pts[pts.length - 2]!
+  const [xb, yb] = pts[pts.length - 1]!
+  const L = Math.hypot(xb - xa, yb - ya) || 1
+  const ux = (xb - xa) / L
+  const uy = (yb - ya) / L
+  out.push({ d: poly([[xb - ux * a - uy * a * 0.7, yb - uy * a + ux * a * 0.7], [xb, yb], [xb - ux * a + uy * a * 0.7, yb - uy * a - ux * a * 0.7]], false) })
+  return out
+}
+
+/** Treads of a straight flight between y0 (start) and y1 (end), across x0..x1, `k` steps. */
+function flightY(x0: number, x1: number, y0: number, y1: number, k: number): SymbolPath[] {
+  return Array.from({ length: Math.max(0, k - 1) }, (_, i) => ({ d: line(x0, y0 + ((i + 1) * (y1 - y0)) / k, x1, y0 + ((i + 1) * (y1 - y0)) / k) }))
+}
+function flightX(y0: number, y1: number, x0: number, x1: number, k: number): SymbolPath[] {
+  return Array.from({ length: Math.max(0, k - 1) }, (_, i) => ({ d: line(x0 + ((i + 1) * (x1 - x0)) / k, y0, x0 + ((i + 1) * (x1 - x0)) / k, y1) }))
+}
+
+/**
+ * Stairs (spec 6.4), going up from the front (y = +d/2) towards the back. Shapes: straight, 90° and
+ * 180° turns with a landing or winders, spiral, attic ladder; `lift` and `hatch` are plan symbols only.
+ */
+export function stairsSymbol(w: number, d: number, params?: Block['params']): SymbolPath[] {
+  const hx = w / 2
+  const hy = d / 2
+  const shape = String(params?.shape ?? 'straight')
+  const n = Math.max(3, Math.min(60, Number(params?.treads) || Math.round(d / 280)))
+  const a = Math.min(Math.min(w, d) * 0.08, 120)
+  const out: SymbolPath[] = [{ d: rect(-hx, -hy, w, d) }]
+  switch (shape) {
+    case 'lLanding':
+    case 'lWinder': {
+      const f = Math.min(w, d) * 0.45 // flight width
+      out[0] = { d: poly([[-hx, -hy], [hx, -hy], [hx, -hy + f], [-hx + f, -hy + f], [-hx + f, hy], [-hx, hy]]) }
+      const run1 = d - f
+      const run2 = w - f
+      const k1 = Math.max(2, Math.round((n * run1) / (run1 + run2)))
+      out.push(...flightY(-hx, -hx + f, hy, -hy + f, k1), ...flightX(-hy, -hy + f, -hx + f, hx, n - k1))
+      out.push({ d: line(-hx, -hy + f, -hx + f, -hy + f) }, { d: line(-hx + f, -hy, -hx + f, -hy + f) })
+      if (shape === 'lWinder') out.push({ d: line(-hx + f, -hy + f, -hx, -hy) }, { d: line(-hx + f, -hy + f, -hx + f * 0.4, -hy) }, { d: line(-hx + f, -hy + f, -hx, -hy + f * 0.4) })
+      out.push(...walkLine([[-hx + f / 2, hy - a], [-hx + f / 2, -hy + f / 2], [hx - a, -hy + f / 2]], a))
+      return out
+    }
+    case 'uLanding':
+    case 'uWinder': {
+      const f = w * 0.48
+      const land = Math.min(f, d * 0.4)
+      const run = d - land
+      const k = Math.max(2, Math.round(n / 2))
+      out.push(...flightY(-hx, -hx + f, hy, -hy + land, k), ...flightY(hx - f, hx, -hy + land, hy, n - k))
+      out.push({ d: line(-hx, -hy + land, -hx + f, -hy + land) }, { d: line(hx - f, -hy + land, hx, -hy + land) })
+      out.push({ d: line(-hx + f, -hy + land, -hx + f, hy) }, { d: line(hx - f, -hy + land, hx - f, hy) })
+      if (shape === 'uWinder') out.push({ d: line(0, -hy + land, 0, -hy) }, { d: line(0, -hy + land, -hx, -hy) }, { d: line(0, -hy + land, hx, -hy) })
+      void run
+      out.push(...walkLine([[-hx + f / 2, hy - a], [-hx + f / 2, -hy + land / 2], [hx - f / 2, -hy + land / 2], [hx - f / 2, hy - a]], a))
+      return out
+    }
+    case 'spiral': {
+      out[0] = { d: ellipse(0, 0, hx, hy) }
+      const r0 = Math.min(hx, hy) * 0.12
+      out.push({ d: ellipse(0, 0, r0, r0) })
+      const sweep = Math.PI * 1.5
+      for (let i = 0; i <= n; i++) {
+        const t = Math.PI / 2 + (i / n) * sweep
+        out.push({ d: line(Math.cos(t) * r0, Math.sin(t) * r0 * (hy / hx), Math.cos(t) * hx, Math.sin(t) * hy) })
+      }
+      const rw = 0.6
+      const pts: [number, number][] = []
+      for (let i = 0; i <= 24; i++) {
+        const t = Math.PI / 2 + (i / 24) * sweep * 0.95
+        pts.push([Math.cos(t) * hx * rw, Math.sin(t) * hy * rw])
+      }
+      out.push(...walkLine(pts, a))
+      return out
+    }
+    case 'ladder': {
+      const rail = Math.min(w * 0.08, 60)
+      out.push({ d: line(-hx + rail, -hy, -hx + rail, hy) }, { d: line(hx - rail, -hy, hx - rail, hy) })
+      out.push(...flightY(-hx + rail, hx - rail, hy, -hy, n))
+      out.push(...walkLine([[0, hy - a], [0, -hy + a]], a))
+      return out
+    }
+    case 'lift': {
+      const g = Math.min(w, d) * 0.1
+      out.push({ d: rect(-hx + g, -hy + g, w - 2 * g, d - 2 * g) }, { d: line(-hx + g, -hy + g, hx - g, hy - g) }, { d: line(hx - g, -hy + g, -hx + g, hy - g) })
+      return out
+    }
+    case 'hatch': {
+      const g = Math.min(w, d) * 0.1
+      out.push({ d: rect(-hx + g, -hy + g, w - 2 * g, d - 2 * g), dash: true }, { d: line(-hx, hy, hx, -hy) })
+      return out
+    }
+    default: {
+      out.push(...flightY(-hx, hx, hy, -hy, n))
+      out.push(...walkLine([[0, hy - (d / n) / 2], [0, -hy + (d / n) / 2]], a))
+      return out
+    }
+  }
+}
+
+/** Comfort of a stair (spec 6.4): riser height, tread going and the 2h + g rule. */
+export interface StairsCalc {
+  risers: number
+  riser: number
+  going: number
+  /** Length of the walking line (mm). */
+  walk: number
+  warnings: string[]
+}
+
+export interface StairLimits {
+  riserMin: number
+  riserMax: number
+  goingMin: number
+}
+export const DEFAULT_STAIR_LIMITS: StairLimits = { riserMin: 150, riserMax: 190, goingMin: 250 }
+
+/** Riser height and tread depth of a stair with `treads` steps climbing `rise` mm. */
+export function stairsCalc(b: Pick<Block, 'width' | 'depth' | 'params'>, rise: number, limits: StairLimits = DEFAULT_STAIR_LIMITS): StairsCalc {
+  const shape = String(b.params?.shape ?? 'straight')
+  const treads = Math.max(2, Number(b.params?.treads) || Math.round(b.depth / 280))
+  const w = b.width
+  const d = b.depth
+  let walk: number
+  if (shape === 'lLanding' || shape === 'lWinder') {
+    const f = Math.min(w, d) * 0.45
+    walk = d - f / 2 + w - f / 2
+  } else if (shape === 'uLanding' || shape === 'uWinder') {
+    const f = w * 0.48
+    walk = 2 * d - Math.min(f, d * 0.4)
+  } else if (shape === 'spiral') walk = Math.PI * 1.5 * Math.min(w, d) * 0.5 * 0.6
+  else walk = d
+  const risers = treads
+  const riser = rise / risers
+  const going = walk / Math.max(1, risers - 1)
+  const warnings: string[] = []
+  const relaxed = shape === 'ladder' || shape === 'spiral'
+  if (riser > limits.riserMax && !(shape === 'ladder')) warnings.push(`Risers are ${Math.round(riser)} mm high: more than ${limits.riserMax} mm`)
+  if (riser < limits.riserMin) warnings.push(`Risers are ${Math.round(riser)} mm high: less than ${limits.riserMin} mm`)
+  if (going < limits.goingMin && !relaxed) warnings.push(`Treads are ${Math.round(going)} mm deep: less than ${limits.goingMin} mm`)
+  const blondel = 2 * riser + going
+  if (!relaxed && (blondel < 580 || blondel > 680)) warnings.push(`2 × riser + tread = ${Math.round(blondel)} mm, outside the comfortable 600–650 mm`)
+  return { risers, riser, going, walk, warnings }
+}
+
+/** Outline of a block's footprint in world coordinates (round columns as a 32-gon). */
+export function blockOutline(b: Pick<Block, 'x' | 'y' | 'width' | 'depth' | 'rotation' | 'kind' | 'params'>): Vec2[] {
+  const round = (b.kind === 'column' && b.params?.shape === 'round') || ((b.kind === 'waterRiser' || b.kind === 'sewerRiser' || b.kind === 'heatingRiser' || b.kind === 'gasRiser'))
+  if (!round) return blockCorners(b)
+  const r = (b.rotation * Math.PI) / 180
+  const c = Math.cos(r)
+  const s = Math.sin(r)
+  return Array.from({ length: 32 }, (_, i) => {
+    const t = (i / 32) * Math.PI * 2
+    const x = (Math.cos(t) * b.width) / 2
+    const y = (Math.sin(t) * b.depth) / 2
+    return { x: b.x + x * c - y * s, y: b.y + x * s + y * c }
+  })
 }
 
 /** SVG transform that maps symbol-local coords to world coords (translate, rotate, mirror). */
