@@ -10,9 +10,11 @@ import CanvasView from './components/canvas/CanvasView.vue'
 import { useProjectPersistence } from './persistence/project'
 import { useKeyboard } from './composables/useKeyboard'
 import './export' // registers export actions
+import { useViewStore } from './stores/view'
 
 const persist = useProjectPersistence()
 const kb = useKeyboard()
+const view = useViewStore()
 
 onMounted(() => {
   void persist.restore()
@@ -30,12 +32,12 @@ onBeforeUnmount(() => {
 <template>
   <div class="grid h-full grid-cols-[auto_1fr_auto] grid-rows-[auto_1fr_auto]">
     <TopBar class="col-span-3" />
-    <LeftToolbar />
-    <main class="relative min-h-0 min-w-0 overflow-hidden">
+    <LeftToolbar v-show="!view.panelsHidden" class="col-start-1 row-start-2" />
+    <main class="relative col-start-2 row-start-2 min-h-0 min-w-0 overflow-hidden">
       <CanvasView />
     </main>
-    <RightPanel />
-    <StatusBar class="col-span-3" />
+    <RightPanel v-show="!view.panelsHidden" class="col-start-3 row-start-2" />
+    <StatusBar class="col-span-3 row-start-3" />
     <CommandPalette />
     <ExportDialog />
   </div>

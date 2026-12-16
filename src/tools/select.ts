@@ -187,12 +187,12 @@ type State = Pending | BoxDrag | MoveDrag | NodeDrag | ParallelDrag | BendDrag |
 
 const sameRef = (a: SelRef | null, b: SelRef | null) => (a && b ? a.kind === b.kind && a.id === b.id : a === b)
 
-const HINT = 'Click to select · Shift+click to add · drag empty space to box-select · drag to move · [ ] rotate · Shift+H/V mirror · drag a wall\'s round knob to bend it'
+const HINT = 'Click to select · Shift+click to add · drag empty space to box-select · drag to move · Alt+[ ] rotate 15° · Shift+[ ] 90° · Shift+H/V mirror · drag a wall\'s round knob to bend it'
 
 export const selectTool: ToolDef = {
   id: 'select',
   label: 'Select',
-  shortcut: 'v',
+  shortcut: 'V',
   icon: 'M5 3l13 8-6 1.5L9 19z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

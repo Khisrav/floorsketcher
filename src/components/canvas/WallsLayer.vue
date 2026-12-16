@@ -2,8 +2,9 @@
 import { computed } from 'vue'
 import { useDocumentStore } from '../../stores/document'
 import { useViewStore } from '../../stores/view'
-import { WALL_GROUPS, WALL_HATCH, isStructural, wallGroup, type WallGroup } from '../../model/defaults'
-import { blockCorners } from '../../model/blocks'
+import { WALL_GROUPS, WALL_HATCH, isStructural, wallGroup, wallGroupPrintColor, type WallGroup } from '../../model/defaults'
+import { blockOutline } from '../../model/blocks'
+import { DIM_OPACITY, blockCategory, isBeforeView, stateOf, wallCategory } from '../../model/sheets'
 import { signedArea } from '../../geometry/polygon'
 import type { Vec2 } from '../../model/types'
 
@@ -14,15 +15,20 @@ import type { Vec2 } from '../../model/types'
 const props = withDefaults(defineProps<{ part?: 'main' | 'demolish' }>(), { part: 'main' })
 const doc = useDocumentStore()
 const view = useViewStore()
+/** Before the works, walls marked for demolition are drawn as the existing walls they still are. */
+const before = computed(() => isBeforeView(doc.view))
 
 /** Solid fill per group (also the hatch line and outline colour). */
-const COLOR: Record<WallGroup, string> = {
+const BASE_COLOR: Record<string, string> = {
   exterior: 'var(--wall-fill)',
   interior: 'var(--wall-fill-interior)',
   partition: 'var(--wall-fill-partition)',
+  parapet: 'var(--wall-fill-parapet)',
+  zone: 'var(--zone)',
   new: 'var(--wall-new)',
   demolish: 'var(--wall-demolish)',
 }
+const COLOR = new Proxy({} as Record<WallGroup, string>, { get: (_, g: string) => BASE_COLOR[g] ?? wallGroupPrintColor(g as WallGroup) })
 
 const round = (n: number) => Math.round(n * 100) / 100
 function pathOf(poly: Vec2[]) {
@@ -33,32 +39,40 @@ function pathOf(poly: Vec2[]) {
 
 /** One path per drawing group: fewer DOM nodes, and no seams between joined walls of a group. */
 const paths = computed(() => {
-  const by = Object.fromEntries(WALL_GROUPS.map((g) => [g, [] as string[]])) as Record<WallGroup, string[]>
+  // per group, walls editable on the open sheet and walls drawn dimmed behind them; hidden ones skipped
+  const by = Object.fromEntries(WALL_GROUPS.map((g) => [g, { on: [] as string[], dim: [] as string[] }])) as Record<WallGroup, { on: string[]; dim: string[] }>
   for (const [id, o] of doc.outlines) {
     const w = doc.walls[id]
     if (!w || o.polygon.length < 3) continue
-    by[wallGroup(w)].push(pathOf(o.polygon))
+    const st = stateOf(doc.view, wallCategory(w))
+    if (st === 'hide') continue
+    if (w.type === 'zone') continue
+    by[wallGroup(w, before.value)][st === 'dim' ? 'dim' : 'on'].push(pathOf(o.polygon))
   }
-  return WALL_GROUPS.filter((g) => by[g].length && (g === 'demolish') === (props.part === 'demolish')).map((g) => ({ group: g, d: by[g].join('') }))
+  return WALL_GROUPS.filter((g) => (g === 'demolish') === (props.part === 'demolish')).flatMap((g) =>
+    (['dim', 'on'] as const).filter((k) => by[g][k].length).map((k) => ({ key: g + k, group: g, d: by[g][k].join(''), opacity: k === 'dim' ? DIM_OPACITY : undefined })),
+  )
 })
 
 /** Columns are drawn like exterior walls; drywall boxes like partitions, crossed corner to corner. */
 const structure = computed(() => {
-  if (props.part === 'demolish') return { columns: '', boxes: '', cross: '' }
-  let columns = ''
-  let boxes = ''
-  let cross = ''
+  const empty = () => ({ columns: '', boxes: '', cross: '' })
+  const out = { on: empty(), dim: empty() }
+  if (props.part === 'demolish') return [] as { key: string; columns: string; boxes: string; cross: string; opacity?: number }[]
   for (const id in doc.blocks) {
     const b = doc.blocks[id]
     if (!isStructural(b)) continue
-    const c = blockCorners(b)
-    if (b.kind === 'column') columns += pathOf(c)
+    const st = stateOf(doc.view, blockCategory(b))
+    if (st === 'hide') continue
+    const t = out[st === 'dim' ? 'dim' : 'on']
+    const c = blockOutline(b)
+    if (b.kind === 'column') t.columns += pathOf(c)
     else {
-      boxes += pathOf(c)
-      cross += `M${round(c[0].x)} ${round(c[0].y)}L${round(c[2].x)} ${round(c[2].y)}M${round(c[1].x)} ${round(c[1].y)}L${round(c[3].x)} ${round(c[3].y)}`
+      t.boxes += pathOf(c)
+      t.cross += `M${round(c[0].x)} ${round(c[0].y)}L${round(c[2].x)} ${round(c[2].y)}M${round(c[1].x)} ${round(c[1].y)}L${round(c[3].x)} ${round(c[3].y)}`
     }
   }
-  return { columns, boxes, cross }
+  return (['dim', 'on'] as const).map((k) => ({ key: k, ...out[k], opacity: k === 'dim' ? DIM_OPACITY : undefined })).filter((s) => s.columns || s.boxes)
 })
 
 /**
@@ -75,7 +89,22 @@ const patterns = computed(() => {
   })
 })
 const hatch = computed(() => doc.settings.wallHatch)
-const fillOf = (g: WallGroup) => (g === 'new' || !hatch.value ? COLOR[g] : `url(#hatch-${g})`)
+const fillOf = (g: WallGroup) => (!WALL_HATCH[g] || !hatch.value ? COLOR[g] : `url(#hatch-${g})`)
+/** Zone lines (spec 7.4): dashed centre lines, editable on Перегородки, dimmed behind other sheets. */
+const zones = computed(() => {
+  if (props.part === 'demolish') return []
+  const out = { on: '', dim: '' }
+  for (const id in doc.walls) {
+    const w = doc.walls[id]
+    if (w.type !== 'zone') continue
+    const st = stateOf(doc.view, wallCategory(w))
+    const a = doc.nodes[w.a]
+    const b = doc.nodes[w.b]
+    if (st === 'hide' || !a || !b) continue
+    out[st === 'dim' ? 'dim' : 'on'] += `M${round(a.x)} ${round(a.y)}L${round(b.x)} ${round(b.y)}`
+  }
+  return (['dim', 'on'] as const).filter((k) => out[k]).map((k) => ({ key: k, d: out[k], opacity: k === 'dim' ? DIM_OPACITY : undefined }))
+})
 </script>
 
 <template>
@@ -94,7 +123,7 @@ const fillOf = (g: WallGroup) => (g === 'new' || !hatch.value ? COLOR[g] : `url(
         <line :x1="p.sp / 2" y1="0" :x2="p.sp / 2" :y2="p.sp" :stroke="p.color" :stroke-width="p.sw" />
       </pattern>
     </defs>
-    <template v-for="p in paths" :key="p.group">
+    <g v-for="p in paths" :key="p.key" :opacity="p.opacity">
       <!-- hatched: outline drawn first at double width; the opaque fill then covers its inner half, so
            joints between walls of one group vanish and only the outer edge shows -->
       <path
@@ -117,11 +146,23 @@ const fillOf = (g: WallGroup) => (g === 'new' || !hatch.value ? COLOR[g] : `url(
         stroke-linejoin="round"
         fill-rule="nonzero"
       />
-    </template>
-    <g v-if="structure.columns || structure.boxes">
-      <path v-if="structure.columns" :d="structure.columns" :fill="hatch ? 'url(#hatch-exterior)' : COLOR.exterior" stroke="var(--wall-fill)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
-      <path v-if="structure.boxes" :d="structure.boxes" :fill="hatch ? 'var(--canvas-bg)' : 'none'" stroke="var(--wall-fill-interior)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
-      <path v-if="structure.cross" :d="structure.cross" fill="none" stroke="var(--wall-fill-interior)" stroke-width="0.75" vector-effect="non-scaling-stroke" />
+    </g>
+    <path
+      v-for="z in zones"
+      :key="'zone' + z.key"
+      :d="z.d"
+      :opacity="z.opacity"
+      fill="none"
+      stroke="var(--zone)"
+      stroke-width="1.5"
+      stroke-dasharray="10 5 2 5"
+      vector-effect="non-scaling-stroke"
+      data-testid="zone-line"
+    />
+    <g v-for="st in structure" :key="st.key" :opacity="st.opacity">
+      <path v-if="st.columns" :d="st.columns" :fill="hatch ? 'url(#hatch-exterior)' : COLOR.exterior" stroke="var(--wall-fill)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
+      <path v-if="st.boxes" :d="st.boxes" :fill="hatch ? 'var(--canvas-bg)' : 'none'" stroke="var(--wall-fill-interior)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
+      <path v-if="st.cross" :d="st.cross" fill="none" stroke="var(--wall-fill-interior)" stroke-width="0.75" vector-effect="non-scaling-stroke" />
     </g>
   </g>
 </template>

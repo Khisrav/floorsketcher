@@ -1,6 +1,7 @@
 import type { ToolDef, ToolId } from './types'
 import { selectTool } from './select'
-import { wallTool } from './wall'
+import { parapetTool, partitionTool, wallTool, zoneTool } from './wall'
+import { demolishTool } from './demolish'
 import { roomRectTool } from './room-rect'
 import { roomPolyTool } from './room-poly'
 import { doorTool, nicheTool } from './door'
@@ -9,18 +10,27 @@ import { dimensionTool } from './dimension'
 import { textTool } from './text'
 import { measureTool } from './measure'
 import { panTool } from './pan'
-import { blockTool } from './block'
+import { beamTool, blockTool, boxTool, columnTool, floorHoleTool, stairsTool } from './block'
 import { underlayCalibrateTool, underlayMoveTool } from './underlay'
 
 /** All tools in toolbar order. */
 export const TOOLS: ToolDef[] = [
   selectTool,
   wallTool,
+  partitionTool,
+  demolishTool,
+  zoneTool,
   roomRectTool,
   roomPolyTool,
+  parapetTool,
   doorTool,
   windowTool,
   nicheTool,
+  columnTool,
+  beamTool,
+  stairsTool,
+  floorHoleTool,
+  boxTool,
   dimensionTool,
   textTool,
   measureTool,
@@ -34,6 +44,4 @@ const byId = new Map(TOOLS.map((t) => [t.id, t]))
 export function toolById(id: ToolId): ToolDef {
   return byId.get(id) ?? selectTool
 }
-export function toolByShortcut(key: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.shortcut === key.toLowerCase())
-}
+

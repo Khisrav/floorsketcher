@@ -1,6 +1,8 @@
 // High-level wall-graph edits, expressed on a transaction so they are undoable.
 import type { Tx } from '../stores/document'
-import type { Id, Opening, Vec2, Wall, WallNode, WallType } from './types'
+import type { DocSettings, Id, Opening, Vec2, Wall, WallMaterial, WallNode, WallType } from './types'
+import type { SheetId } from './sheets'
+import { WALL_THICKNESS } from './defaults'
 import { newId } from './ids'
 import { closestOnSegment, dist, eq } from '../geometry/vec'
 import { findCrossings, type WallGraph } from '../geometry/walls'
@@ -94,7 +96,7 @@ export function addWall(
   g: WallGraph,
   start: PointRef,
   end: PointRef,
-  props: { thickness: number; type: WallType; status?: Wall['status'] },
+  props: NewWallProps,
   openings: Record<Id, Opening>,
 ): Id | null {
   if (dist(start.point, end.point) < 1) return null
@@ -137,9 +139,37 @@ export function addWall(
     const id = newId('w')
     const w: Wall = { id, a: n1, b: n2, thickness: props.thickness, type: props.type }
     if (props.status && props.status !== 'existing') w.status = props.status
+    if (props.material) w.material = props.material
+    if (props.loadBearing) w.loadBearing = true
+    if (props.height) w.height = props.height
     tx.set('walls', id, w)
   }
   return b
+}
+
+/** Properties a drawing tool gives new walls. */
+export interface NewWallProps {
+  thickness: number
+  type: WallType
+  status?: Wall['status']
+  material?: WallMaterial
+  loadBearing?: boolean
+  /** Lower than the ceiling (half-height walls, bar counters). */
+  height?: number
+}
+
+/**
+ * Properties of walls drawn now: the wall tool options (thickness, type, material, load-bearing),
+ * and the status the open sheet implies (new on Перегородки, existing on the base plan).
+ */
+export function newWallProps(doc: { settings: DocSettings; sheet: SheetId }, type?: WallType): NewWallProps {
+  const s = doc.settings
+  const t = type ?? s.defaultWallType
+  const thickness = type === 'parapet' ? WALL_THICKNESS.parapet : s.defaultWallThickness || WALL_THICKNESS[t]
+  const p: NewWallProps = { thickness, type: t, status: doc.sheet === 'partitions' ? 'new' : 'existing' }
+  if (s.defaultWallMaterial) p.material = s.defaultWallMaterial
+  if (s.defaultLoadBearing && type !== 'parapet') p.loadBearing = true
+  return p
 }
 
 /** Delete a wall plus its openings; drop nodes left with no walls. */
@@ -161,6 +191,7 @@ export function healNode(tx: Tx, g: WallGraph, nodeId: Id, openings: Record<Id, 
   if (ws.length !== 2) return
   const [w1, w2] = ws
   if (w1.thickness !== w2.thickness || w1.type !== w2.type || w1.status !== w2.status || w1.height !== w2.height) return
+  if (w1.material !== w2.material || !!w1.loadBearing !== !!w2.loadBearing) return
   if (w1.sagitta !== undefined || w2.sagitta !== undefined) return
   const o1 = w1.a === nodeId ? w1.b : w1.a
   const o2 = w2.a === nodeId ? w2.b : w2.a

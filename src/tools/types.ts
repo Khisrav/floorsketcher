@@ -1,4 +1,5 @@
 import type { SelRef, Vec2 } from '../model/types'
+import type { SheetId } from '../model/sheets'
 import type { SnapResult } from '../geometry/snap'
 import type { DocumentStore } from '../stores/document'
 import type { ViewStore } from '../stores/view'
@@ -9,6 +10,15 @@ export type ToolId =
   | 'select'
   | 'wall'
   | 'room-rect'
+  | 'parapet'
+  | 'partition'
+  | 'demolish'
+  | 'zone'
+  | 'column'
+  | 'beam'
+  | 'stairs'
+  | 'floor-hole'
+  | 'box'
   | 'room-poly'
   | 'door'
   | 'window'
@@ -74,6 +84,8 @@ export interface ToolInstance {
   onCancel?(): boolean
   /** Enter with empty buffer (e.g. finish polyline). */
   onConfirm?(): void
+  /** Space tapped (pressed and released without panning): flip a door, turn an item (spec 15.2). */
+  onSpaceTap?(): boolean
   activate?(): void
   deactivate?(): void
 }
@@ -81,12 +93,14 @@ export interface ToolInstance {
 export interface ToolDef {
   id: ToolId
   label: string
-  /** Single-key shortcut, lowercase. */
+  /** Default key chord (e.g. 'W', 'Shift+R'); the command registry may rebind it. */
   shortcut?: string
   /** SVG path data for a 24×24 stroke icon. */
   icon: string
   /** Hidden from the left toolbar (e.g. block placement is started from the library). */
   hidden?: boolean
+  /** Sheets whose toolbar shows this tool (unset = every sheet). Picking it elsewhere opens the first one. */
+  sheets?: SheetId[]
   hint?: string
   create(ctx: ToolContext): ToolInstance
 }

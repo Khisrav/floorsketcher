@@ -4,12 +4,17 @@ import { useViewStore } from '../stores/view'
 import { useDocumentStore } from '../stores/document'
 import { useToolStore } from '../stores/tool'
 import { formatLength } from '../model/units'
+import { keyLabel } from '../commands'
+import { SNAP_NAMES } from '../geometry/snap'
 import type { AutoDimLayers, Units } from '../model/types'
 import { AUTO_DIM_LAYERS } from '../model/defaults'
+import { useProjectPersistence } from '../persistence/project'
 
 const view = useViewStore()
 const doc = useDocumentStore()
 const tools = useToolStore()
+const persist = useProjectPersistence()
+const SAVE_LABEL = { idle: '', saving: 'Saving…', saved: 'Saved', error: 'Not saved' } as const
 
 const units = computed(() => doc.settings.units)
 const coords = computed(() => {
@@ -18,18 +23,7 @@ const coords = computed(() => {
   // display y upward (CAD convention)
   return `X ${formatLength(c.x, units.value)}   Y ${formatLength(-c.y, units.value)}`
 })
-const SNAP_LABEL: Record<string, string> = {
-  none: '—',
-  grid: 'Grid',
-  endpoint: 'Endpoint',
-  midpoint: 'Midpoint',
-  intersection: 'Intersection',
-  perpendicular: 'Perpendicular',
-  onwall: 'On wall',
-  angle: 'Angle',
-  extension: 'Extension',
-  tracking: 'Tracking',
-}
+const SNAP_LABEL = SNAP_NAMES
 const zoomInput = computed({
   get: () => view.zoomPercent,
   set: (v: number) => v > 0 && view.setZoomPercent(v),
@@ -69,7 +63,7 @@ function setUnits(u: Units) {
       <button
         class="font-medium"
         :class="view.snapEnabled ? 'text-orange-600 dark:text-orange-400' : 'text-slate-400 line-through'"
-        title="Toggle snapping (F3)"
+        :title="`Toggle snapping (${keyLabel('view.snap')})`"
         @click="view.snapEnabled = !view.snapEnabled"
       >
         {{ view.snapEnabled ? SNAP_LABEL[view.activeSnap] : 'off' }}
@@ -124,7 +118,7 @@ function setUnits(u: Units) {
         </div>
       </div>
     </div>
-    <button title="Toggle grid (Ctrl+')" :class="view.showGrid ? 'text-slate-700 dark:text-slate-200' : 'line-through'" @click="view.showGrid = !view.showGrid">
+    <button :title="`Toggle grid (${keyLabel('view.grid')})`" :class="view.showGrid ? 'text-slate-700 dark:text-slate-200' : 'line-through'" @click="view.showGrid = !view.showGrid">
       Grid {{ view.showGrid ? formatLength(view.grid.minor, units) + ' ' + units : '' }}
     </button>
     <label class="flex items-center gap-1">
@@ -144,5 +138,13 @@ function setUnits(u: Units) {
       <option value="cm">cm</option>
       <option value="m">m</option>
     </select>
+    <span
+      v-if="persist.state.value !== 'idle'"
+      data-testid="save-state"
+      :class="persist.state.value === 'error' ? 'font-medium text-red-600 dark:text-red-400' : 'text-slate-400'"
+      :title="persist.state.value === 'error' ? `Autosave failed: ${persist.error.value}. Save a project file (${keyLabel('file.save')}) to keep your work.` : 'Saved in this browser'"
+    >
+      {{ SAVE_LABEL[persist.state.value] }}
+    </span>
   </footer>
 </template>

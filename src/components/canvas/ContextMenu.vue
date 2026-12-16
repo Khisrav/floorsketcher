@@ -8,7 +8,7 @@ import { useSelectionStore } from '../../stores/selection'
 import { useToolStore } from '../../stores/tool'
 import { useViewStore } from '../../stores/view'
 import { useToolEngine } from '../../tools/engine'
-import { deleteSelection, duplicateSelection, mirrorSelection, rotateSelection, selectAllRefs } from '../../model/edit'
+import { deleteSelection, duplicateSelection, mergeableEnds, mergeWall, mirrorSelection, rotateSelection, selectAllRefs, splitWallAt } from '../../model/edit'
 import { copySelection, cutSelection, hasClipboard, paste } from '../../model/clipboard'
 import { DOOR_STYLES, WALL_STATUSES, doorHasHinge, doorHasSide, doorStyle, openingHeight, openingSill } from '../../model/defaults'
 import { clampOffset, overlapsOpening } from '../../model/openings'
@@ -16,6 +16,7 @@ import { wallLength } from '../../model/ops'
 import { canHaveNote, itemLabel, noteOf } from '../../model/notes'
 import { documentBounds } from '../../persistence/project'
 import { patchUnderlay, pickUnderlayFile } from '../../composables/underlay'
+import { keyLabel } from '../../commands'
 import type { AutoDimLayers, DoorStyle, Opening, RoomProps, SelRef, WallStatus, WallType } from '../../model/types'
 
 const doc = useDocumentStore()
@@ -97,10 +98,10 @@ const groups = computed<Action[][]>(() => {
   if (!items.length) {
     const world = m.value?.world
     out.push([
-      { label: 'Paste here', shortcut: 'Ctrl+V', disabled: !hasClipboard(), run: () => sel.set(paste(doc, world)) },
-      { label: 'Select all', shortcut: 'Ctrl+A', run: () => sel.set(selectAllRefs(doc)) },
-      { label: 'Zoom to fit', shortcut: 'Shift+1', run: () => view.fitBounds(documentBounds(doc.snapshot())) },
-      { label: 'Furniture library…', shortcut: 'F', run: () => (tools.libraryOpen = true) },
+      { label: 'Paste here', shortcut: keyLabel('edit.paste'), disabled: !hasClipboard(), run: () => sel.set(paste(doc, world)) },
+      { label: 'Select all', shortcut: keyLabel('edit.selectAll'), run: () => sel.set(selectAllRefs(doc)) },
+      { label: 'Zoom to fit', shortcut: keyLabel('view.fit'), run: () => view.fitBounds(documentBounds(doc.snapshot())) },
+      { label: 'Furniture library…', shortcut: keyLabel('tool.library'), run: () => (tools.libraryOpen = true) },
     ])
     const u = doc.underlay
     out.push(
@@ -110,7 +111,7 @@ const groups = computed<Action[][]>(() => {
             { label: 'Move underlay', run: () => engine.setTool('underlay-move') },
             { label: u.visible ? 'Hide underlay' : 'Show underlay', run: () => patchUnderlay('Toggle underlay', { visible: !u.visible }) },
           ]
-        : [{ label: 'Import underlay image…', run: pickUnderlayFile }],
+        : [{ label: 'Import underlay image or PDF…', run: pickUnderlayFile }],
     )
     return out
   }
@@ -118,7 +119,7 @@ const groups = computed<Action[][]>(() => {
     const cats = [...new Set(autoDim.value.map((r) => autoDimCategory(r.id)))]
     const cat = cats.length === 1 ? cats[0] : null
     out.push([
-      { label: autoDim.value.length > 1 ? 'Hide these dimensions' : 'Hide this dimension', shortcut: 'Del', run: () => deleteSelection(doc, items) },
+      { label: autoDim.value.length > 1 ? 'Hide these dimensions' : 'Hide this dimension', shortcut: keyLabel('edit.delete'), run: () => deleteSelection(doc, items) },
       ...(cat
         ? [
             {
@@ -140,6 +141,16 @@ const groups = computed<Action[][]>(() => {
   } else if (o) {
     out.push([{ label: o.kind === 'window' ? 'Flip inside / outside' : 'Flip to other face', run: () => patchOpening('Flip side', { side: o.side === 1 ? -1 : 1 }) }])
   }
+  const w = wall.value
+  if (w && !w.sagitta) {
+    // split into segments and merge them back (spec 7.1)
+    const a = doc.nodes[w.a]
+    const b = doc.nodes[w.b]
+    const half = Math.hypot(b.x - a.x, b.y - a.y) / 2
+    const acts: Action[] = [{ label: 'Split in the middle', run: () => void splitWallAt(doc, w.id, half) }]
+    if (mergeableEnds(doc, w.id).length) acts.push({ label: 'Merge with the next wall', run: () => mergeWall(doc, w.id) })
+    out.push(acts)
+  }
   const s = single.value
   if (s && canHaveNote(s)) {
     out.push([
@@ -153,16 +164,16 @@ const groups = computed<Action[][]>(() => {
     ])
   }
   out.push([
-    { label: 'Copy', shortcut: 'Ctrl+C', run: () => void copySelection(doc, items) },
-    { label: 'Cut', shortcut: 'Ctrl+X', run: () => void cutSelection(doc, items) },
-    { label: 'Duplicate', shortcut: 'Ctrl+D', run: () => sel.set(duplicateSelection(doc, items)) },
+    { label: 'Copy', shortcut: keyLabel('edit.copy'), run: () => void copySelection(doc, items) },
+    { label: 'Cut', shortcut: keyLabel('edit.cut'), run: () => void cutSelection(doc, items) },
+    { label: 'Duplicate', shortcut: keyLabel('edit.duplicate'), run: () => sel.set(duplicateSelection(doc, items)) },
   ])
   out.push([
-    { label: 'Rotate 90° left', shortcut: 'Shift+[', run: () => rotateSelection(doc, items, 90) },
-    { label: 'Rotate 90° right', shortcut: 'Shift+]', run: () => rotateSelection(doc, items, -90) },
-    { label: 'Mirror left ↔ right', shortcut: 'Shift+H', run: () => mirrorSelection(doc, items, 'horizontal') },
+    { label: 'Rotate 90° left', shortcut: keyLabel('edit.rotateL'), run: () => rotateSelection(doc, items, 90) },
+    { label: 'Rotate 90° right', shortcut: keyLabel('edit.rotateR'), run: () => rotateSelection(doc, items, -90) },
+    { label: 'Mirror left ↔ right', shortcut: keyLabel('edit.mirrorH'), run: () => mirrorSelection(doc, items, 'horizontal') },
   ])
-  out.push([{ label: items.length > 1 ? `Delete ${items.length} items` : 'Delete', shortcut: 'Del', danger: true, run: () => deleteSelection(doc, items) }])
+  out.push([{ label: items.length > 1 ? `Delete ${items.length} items` : 'Delete', shortcut: keyLabel('edit.delete'), danger: true, run: () => deleteSelection(doc, items) }])
   return out
 })
 

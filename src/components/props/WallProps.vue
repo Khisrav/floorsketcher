@@ -4,8 +4,8 @@ import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { add, angle, deg, dist, fromAngle, rad } from '../../geometry/vec'
 import { formatLength } from '../../model/units'
-import type { WallStatus, WallType } from '../../model/types'
-import { WALL_STATUSES } from '../../model/defaults'
+import type { WallMaterial, WallStatus, WallType } from '../../model/types'
+import { WALL_MATERIALS, WALL_STATUSES, WALL_TYPES, wallHeight } from '../../model/defaults'
 import { makeArc, maxSagitta } from '../../geometry/arc'
 
 const props = defineProps<{ id: string }>()
@@ -48,6 +48,12 @@ function setThickness(t: number) {
 function setType(t: WallType) {
   doc.transact('Set wall type', (tx) => tx.patch('walls', props.id, { type: t }))
 }
+function setMaterial(m: WallMaterial | undefined) {
+  doc.transact('Set wall material', (tx) => tx.patch('walls', props.id, { material: m }))
+}
+function setLoadBearing(on: boolean) {
+  doc.transact(on ? 'Mark wall load-bearing' : 'Mark wall not load-bearing', (tx) => tx.patch('walls', props.id, { loadBearing: on || undefined }))
+}
 const arc = computed(() => (wall.value && a.value && b.value ? makeArc(a.value, b.value, wall.value.sagitta) : null))
 /** Curve height (mm, 0 = straight) of the wall's arc, keeping the side it bows to. */
 function setSagitta(v: number) {
@@ -80,11 +86,23 @@ function setHeight(h: number | undefined) {
     <div class="field">
       <span class="field-label">Type</span>
       <select class="input" :value="wall.type" @change="setType(($event.target as HTMLSelectElement).value as WallType)">
-        <option value="exterior">Exterior</option>
-        <option value="interior">Interior</option>
-        <option value="partition">Partition</option>
+        <option v-for="t in WALL_TYPES" :key="t.id" :value="t.id">{{ t.label }}</option>
       </select>
     </div>
+    <div class="field">
+      <span class="field-label">Material</span>
+      <select class="input" :value="wall.material ?? ''" @change="setMaterial((($event.target as HTMLSelectElement).value || undefined) as WallMaterial | undefined)">
+        <option value="">Not set</option>
+        <option v-for="m in WALL_MATERIALS" :key="m.id" :value="m.id">{{ m.label }}</option>
+      </select>
+    </div>
+    <label class="field" title="Load-bearing (несущая) wall">
+      <span class="field-label">Load-bearing</span>
+      <input type="checkbox" class="accent-sky-600" :checked="!!wall.loadBearing" @change="setLoadBearing(($event.target as HTMLInputElement).checked)" />
+    </label>
+    <p v-if="wall.loadBearing && wall.status === 'demolish'" class="mx-3 mb-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300" role="status">
+      Demolishing a load-bearing wall usually needs approval.
+    </p>
     <div class="field" title="Walls to demolish are drawn dashed and do not bound rooms">
       <span class="field-label">Status</span>
       <select class="input" :value="wall.status ?? 'existing'" @change="setStatus(($event.target as HTMLSelectElement).value as WallStatus)">
@@ -114,9 +132,9 @@ function setHeight(h: number | undefined) {
       <span class="field-label">Thickness</span>
       <NumberField :model-value="wall.thickness" :units="units" :min="10" @update:model-value="setThickness" />
     </div>
-    <div class="field" title="Defaults to the ceiling height">
+    <div class="field" :title="wall.type === 'parapet' ? 'Parapets default to 1000 mm' : 'Defaults to the ceiling height'">
       <span class="field-label">Height</span>
-      <NumberField :model-value="wall.height ?? doc.settings.ceilingHeight" :units="units" :min="100" @update:model-value="setHeight" />
+      <NumberField :model-value="wallHeight(wall, doc.settings.ceilingHeight)" :units="units" :min="100" @update:model-value="setHeight" />
       <button v-if="wall.height !== undefined" class="btn px-1.5 text-[12px]" title="Use the ceiling height" @click="setHeight(undefined)">Reset</button>
     </div>
     <div class="field">

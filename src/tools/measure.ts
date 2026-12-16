@@ -10,7 +10,7 @@ const HINT = 'Click points to measure (chain = total) · drag also works · Ente
 export const measureTool: ToolDef = {
   id: 'measure',
   label: 'Measure',
-  shortcut: 'm',
+  shortcut: 'M',
   icon: 'M3 17l14-14 4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {

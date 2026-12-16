@@ -180,3 +180,37 @@ export function hatchSegments(pts: Vec2[], spacing: number, angleDeg: number): {
   }
   return out
 }
+
+/**
+ * Offset a simple polygon by `d` (positive = outwards, negative = inwards), keeping its corners
+ * mitred. Used to turn the inside or outside faces a user drew into wall centre lines.
+ */
+export function offsetPolygon(pts: Vec2[], d: number): Vec2[] {
+  const n = pts.length
+  if (n < 3 || d === 0) return pts.slice()
+  const sgn = signedArea(pts) > 0 ? -1 : 1
+  const edge = (i: number) => {
+    const a = pts[i]!
+    const b = pts[(i + 1) % n]!
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }
+    const nrm = { x: -u.y * sgn, y: u.x * sgn }
+    return { p: { x: a.x + nrm.x * d, y: a.y + nrm.y * d }, u, nrm }
+  }
+  const out: Vec2[] = []
+  for (let i = 0; i < n; i++) {
+    const e1 = edge((i - 1 + n) % n)
+    const e2 = edge(i)
+    const cross = e1.u.x * e2.u.y - e1.u.y * e2.u.x
+    if (Math.abs(cross) < 1e-9) {
+      out.push({ x: pts[i]!.x + e2.nrm.x * d, y: pts[i]!.y + e2.nrm.y * d })
+      continue
+    }
+    // e1.p + e1.u * s = e2.p + e2.u * t
+    const dx = e2.p.x - e1.p.x
+    const dy = e2.p.y - e1.p.y
+    const s = (dx * e2.u.y - dy * e2.u.x) / cross
+    out.push({ x: e1.p.x + e1.u.x * s, y: e1.p.y + e1.u.y * s })
+  }
+  return out
+}

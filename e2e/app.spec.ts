@@ -5,18 +5,23 @@ test.beforeEach(async ({ page }) => {
   await openApp(page)
 })
 
-test('persistence: autosave survives a reload', async ({ page }) => {
+test('persistence: autosave and undo history survive a reload', async ({ page }) => {
   await drawRectangle(page, 0, 0, 5400, 4000)
   const before = await counts(page)
   const areas = await roomAreas(page)
   expect(before).toMatchObject({ walls: 4, rooms: 1 })
-  await page.waitForTimeout(900) // autosave debounce is 400 ms
+  // autosave runs 1 s after the last change and reports it in the status bar
+  await expect(page.getByTestId('save-state')).toHaveText('Saved', { timeout: 5000 })
   await page.reload()
   await page.waitForSelector('main svg')
   await waitReady(page)
   await expect.poll(() => counts(page)).toEqual(before)
   expect(await roomAreas(page)).toEqual(areas)
   await expect(page.locator('main svg .rooms text', { hasText: 'm²' })).toBeVisible()
+  // the drawing steps can still be undone after the reload
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await counts(page)).walls).toBe(3)
+  await expect.poll(async () => (await counts(page)).rooms).toBe(0)
 })
 
 test('command palette: Ctrl+K, "toggle grid" + Enter toggles the grid; Esc closes', async ({ page }) => {

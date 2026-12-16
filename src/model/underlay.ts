@@ -2,6 +2,7 @@
 // image loader (browser only). Placement: image pixel p maps to world (x, y) + R(rotation) · p · scale.
 import type { Underlay, Vec2 } from './types'
 import { dist } from '../geometry/vec'
+import { isPdf, readPdfPage } from './underlay-pdf'
 
 /** Longest side (px) kept when importing; bigger scans are downsampled to keep projects light. */
 export const UNDERLAY_MAX_PX = 4096
@@ -42,10 +43,10 @@ export function calibrateUnderlay(u: Underlay, a: Vec2, b: Vec2, realLength: num
 }
 
 /** Underlay for an image of the given pixel size, centred on `center` and `widthMm` wide. */
-export function placeUnderlay(src: string, pxWidth: number, pxHeight: number, center: Vec2, widthMm: number): Underlay {
+export function placeUnderlay(assetId: string, pxWidth: number, pxHeight: number, center: Vec2, widthMm: number): Underlay {
   const scale = widthMm / Math.max(1, pxWidth)
   return {
-    src,
+    assetId,
     pxWidth,
     pxHeight,
     scale,
@@ -59,7 +60,8 @@ export function placeUnderlay(src: string, pxWidth: number, pxHeight: number, ce
 
 /** Read an image file as a data URL, downsampling very large scans. */
 export async function readUnderlayImage(file: File): Promise<{ src: string; width: number; height: number }> {
-  if (!file.type.startsWith('image/')) throw new Error('Choose an image file (PNG, JPEG, WebP…). For a PDF, export the page as an image first.')
+  if (isPdf(file)) return readPdfPage(file)
+  if (!file.type.startsWith('image/')) throw new Error('Choose an image (PNG, JPEG, WebP) or a PDF file.')
   const original = await new Promise<string>((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(r.result as string)

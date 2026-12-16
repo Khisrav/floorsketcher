@@ -127,6 +127,12 @@ export function paste(doc: DocumentStore, at?: Vec2 | null): SelRef[] {
   return pasteClipboard(doc, clip, { offset: { x: 500 * pasteCount, y: 500 * pasteCount }, label: 'Paste' })
 }
 
+/** Paste the in-app clipboard exactly where it was copied (spec: Ctrl+Shift+V). */
+export function pasteInPlace(doc: DocumentStore): SelRef[] {
+  if (!clip) return []
+  return pasteClipboard(doc, clip, { offset: { x: 0, y: 0 }, label: 'Paste in place' })
+}
+
 /** Insert clipboard data as new entities (fresh ids) in one transaction. */
 export function pasteClipboard(
   doc: DocumentStore,

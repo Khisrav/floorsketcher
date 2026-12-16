@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { SNAP_NAMES } from '../../geometry/snap'
 import { computed } from 'vue'
 import { useViewStore } from '../../stores/view'
 import { useToolStore } from '../../stores/tool'
@@ -147,6 +148,18 @@ const textW = (t: string) => t.length * 7 + 14
         <path v-else-if="snap.kind === 'tracking'" d="M-5 -5L5 5M5 -5L-5 5" stroke-width="1.5" />
         <circle v-else r="4" />
       </g>
+      <!-- the active snap named beside the cursor (spec 5.2) -->
+      <text
+        v-if="snap.kind !== 'grid' && SNAP_NAMES[snap.kind]"
+        :x="snap.x + 10"
+        :y="snap.y + 20"
+        font-size="10"
+        fill="var(--snap)"
+        stroke="var(--canvas-bg)"
+        stroke-width="3"
+        paint-order="stroke"
+        data-testid="snap-name"
+      >{{ SNAP_NAMES[snap.kind] }}</text>
     </g>
 
     <g v-for="l in labels" :key="'t' + l.i" :transform="`translate(${l.x},${l.y})`">

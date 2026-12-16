@@ -12,7 +12,7 @@ const u = computed(() => (doc.underlay?.visible ? doc.underlay : null))
   <image
     v-if="u"
     class="underlay"
-    :href="u.src"
+    :href="doc.assets[u.assetId]"
     :width="u.pxWidth"
     :height="u.pxHeight"
     :transform="underlayTransform(u)"

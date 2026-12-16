@@ -88,7 +88,7 @@ test('underlay: import an image, calibrate from two points and a typed length, h
     return c.toDataURL('image/png').split(',')[1]!
   })
   const chooser = page.waitForEvent('filechooser')
-  await page.getByRole('complementary', { name: 'Properties' }).getByRole('button', { name: 'Import image…' }).click()
+  await page.getByRole('complementary', { name: 'Properties' }).getByRole('button', { name: 'Import image or PDF…' }).click()
   await (await chooser).setFiles({ name: 'scan.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') })
   await expect.poll(() => activeTool(page)).toBe('underlay-calibrate')
   await expect(page.locator('image.underlay')).toHaveCount(1)

@@ -1,14 +1,11 @@
 import type { ToolContext, ToolDef, ToolInstance, ToolPointer, Overlay } from './types'
 import type { Vec2 } from '../model/types'
 import type { SnapResult } from '../geometry/snap'
-import { addWall } from '../model/ops'
-import { newId } from '../model/ids'
 import { formatLength, formatArea } from '../model/units'
-import { WALL_THICKNESS } from '../model/defaults'
-import { nextRoomName } from '../model/rooms'
+import { createRoom } from './room-walls'
 
-const HINT = 'Drag or click two corners · type width Enter, height Enter · hold Alt to finish as 4 walls'
-const HINT_2 = 'Click opposite corner · type width + Enter, then height + Enter · Alt = create 4 walls'
+const HINT = 'Drag or click two corners · type width Enter, height Enter · sizes and walls in the options above'
+const HINT_2 = 'Click opposite corner · type width + Enter, then height + Enter'
 
 /**
  * Room (rectangle) tool. Click-drag or click-click two corners. After the first corner, the first
@@ -18,7 +15,8 @@ const HINT_2 = 'Click opposite corner · type width + Enter, then height + Enter
 export const roomRectTool: ToolDef = {
   id: 'room-rect',
   label: 'Room (rectangle)',
-  shortcut: 'r',
+  shortcut: 'R',
+  sheets: ['base', 'partitions'],
   icon: 'M4 5h16v14H4z',
   hint: HINT,
   create(ctx: ToolContext): ToolInstance {
@@ -87,28 +85,13 @@ export const roomRectTool: ToolDef = {
       preview()
     }
 
-    function commit(useWalls: boolean) {
+    function commit(_alt?: boolean) {
       const c = corner()
       if (!first || !c) return reset()
       const w = Math.abs(c.x - first.x)
       const h = Math.abs(c.y - first.y)
       if (w < 1 || h < 1) return reset()
-      const pts = rectPoints(c)
-      const doc = ctx.doc
-      if (useWalls) {
-        const s = doc.settings
-        const props = { thickness: s.defaultWallThickness || WALL_THICKNESS[s.defaultWallType], type: s.defaultWallType, status: s.defaultWallStatus }
-        doc.transact('Draw room walls', (tx) => {
-          for (let i = 0; i < 4; i++) addWall(tx, doc.graph, { point: pts[i]! }, { point: pts[(i + 1) % 4]! }, props, doc.openings)
-        })
-      } else {
-        const id = newId('r')
-        const name = nextRoomName(
-          [...Object.values(doc.rooms).map((r) => r.name), ...Object.values(doc.roomMeta).map((m) => m.name)],
-        )
-        doc.transact('Draw room', (tx) => tx.set('rooms', id, { id, name, points: pts }))
-        ctx.sel.set([{ kind: 'rooms', id }])
-      }
+      createRoom(ctx, rectPoints(c))
       reset()
     }
 

@@ -36,7 +36,17 @@ const autoReadable = computed(() => autoDimsReadable(view.zoom))
 const auto = computed(() =>
   autoReadable.value ? visibleAutoAnnotations(doc.autoAnnotations, (l) => doc.layers[l].visible) : { dims: [], tags: [] },
 )
-const manualDims = computed(() => buildGroup(Object.values(doc.dimensions), doc.settings.units))
+/** Manual dimensions shown on the open sheet, one group per colour (spec MS-6). */
+const manualDims = computed(() => {
+  const by = new Map<string, Dimension[]>()
+  for (const d of Object.values(doc.dimensions)) {
+    const s = d.sheet ?? 'all'
+    if (s !== 'all' && s !== doc.sheet) continue
+    const c = d.color ?? ''
+    by.set(c, [...(by.get(c) ?? []), d])
+  }
+  return [...by].map(([color, list]) => ({ key: 'manual' + color, color: color || 'var(--dim)', ...buildGroup(list, doc.settings.units) }))
+})
 const autoDims = computed(() => buildGroup(auto.value.dims, doc.settings.units))
 /** Distance-to-wall dimensions of the selected furniture (at most a few items, to stay readable). */
 const clearance = computed(() => {
@@ -50,7 +60,7 @@ const clearance = computed(() => {
   return buildGroup(list, doc.settings.units)
 })
 const groups = computed(() => [
-  { key: 'manual', color: 'var(--dim)', ...manualDims.value },
+  ...manualDims.value,
   { key: 'auto', color: 'var(--dim)', ...autoDims.value },
   { key: 'clearance', color: 'var(--select)', ...clearance.value },
 ])
@@ -61,7 +71,7 @@ const tags = computed(() =>
   }),
 )
 const texts = computed(() =>
-  Object.values(doc.texts).map((t) => ({
+  Object.values(doc.texts).filter((t) => (t.sheet ?? 'all') === 'all' || t.sheet === doc.sheet).map((t) => ({
     id: t.id,
     tf: `translate(${t.x} ${t.y}) rotate(${t.rotation})`,
     size: t.size,

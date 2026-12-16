@@ -1,9 +1,10 @@
 // Selection-level edit operations (delete, move, rotate, mirror, duplicate ...). Each public command
 // runs as one undoable transaction. The pure geometry lives in ./transform.ts.
+import { canEditOn } from './sheets'
 import type { DocumentStore, Tx } from '../stores/document'
 import type { Id, LayerId, SelRef, SelectableKind, Vec2 } from './types'
 import { LAYER_OF } from './types'
-import { deleteWall, mergeNodes, planarize, splitWall, wallsAtNode } from './ops'
+import { deleteWall, healNode, mergeNodes, planarize, splitWall, wallsAtNode } from './ops'
 import { offsetAlongWall, openingFrame } from './openings'
 import { dimensionGeometry } from './dimensions'
 import { blockCorners } from './blocks'
@@ -349,7 +350,7 @@ function layerEditable(doc: DocumentStore, layer: LayerId) {
   return l.visible && !l.locked
 }
 
-/** Every editable entity on visible, unlocked layers (auto rooms excluded: their walls are included). */
+/** Every entity editable on the open sheet and on visible, unlocked layers (auto rooms excluded: their walls are included). */
 export function selectAllRefs(doc: DocumentStore): SelRef[] {
   const out: SelRef[] = []
   const kinds: SelectableKind[] = ['walls', 'rooms', 'openings', 'texts', 'dimensions']
@@ -358,7 +359,8 @@ export function selectAllRefs(doc: DocumentStore): SelRef[] {
     for (const id in doc[k as 'walls']) out.push({ kind: k, id })
   }
   for (const id in doc.blocks) if (layerEditable(doc, blockLayer(doc.blocks[id]))) out.push({ kind: 'blocks', id })
-  return out
+  // only what the open sheet edits (spec: Ctrl+A selects all on this sheet)
+  return out.filter((r) => canEditOn(doc, doc.view, r))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -417,4 +419,58 @@ export function renameRoom(doc: DocumentStore, ref: SelRef, name: string) {
     const cur = doc.roomMeta[ref.id] ?? { name: '' }
     if ((cur.name ?? '') !== n) doc.transact('Rename room', (tx) => tx.set('roomMeta', ref.id, { ...cur, name: n }))
   }
+}
+
+/** Close a gap between an open wall end and another wall (spec RM-2): move the end there and join. */
+export function closeGap(doc: DocumentStore, gap: NonNullable<import('./problems').Problem['gap']>) {
+  if (!doc.nodes[gap.nodeId]) return
+  doc.transact('Close gap', (tx) => {
+    tx.patch('nodes', gap.nodeId, { x: gap.to.x, y: gap.to.y })
+    if (gap.toNodeId) dropNode(tx, doc, gap.nodeId, { point: gap.to, kind: 'endpoint', nodeId: gap.toNodeId })
+    else if (gap.toWallId) dropNode(tx, doc, gap.nodeId, { point: gap.to, kind: 'onwall', wallId: gap.toWallId })
+  })
+}
+
+/** Split a straight wall in two at `s` mm from its start (spec 7.1). Returns the new node id. */
+export function splitWallAt(doc: DocumentStore, wallId: Id, s: number): Id | null {
+  const w = doc.walls[wallId]
+  if (!w) return null
+  const a = doc.nodes[w.a]
+  const b = doc.nodes[w.b]
+  const L = Math.hypot(b.x - a.x, b.y - a.y)
+  if (s <= 1 || s >= L - 1) return null
+  let n: Id | null = null
+  doc.transact('Split wall', (tx) => {
+    n = splitWall(tx, doc.graph, wallId, { x: a.x + ((b.x - a.x) * s) / L, y: a.y + ((b.y - a.y) * s) / L }, doc.openings)
+  })
+  return n
+}
+
+/** End nodes of a wall where it can be merged with the next wall (same line and properties). */
+export function mergeableEnds(doc: DocumentStore, wallId: Id): Id[] {
+  const w = doc.walls[wallId]
+  if (!w || w.sagitta) return []
+  const out: Id[] = []
+  for (const n of [w.a, w.b]) {
+    const ws = Object.values(doc.walls).filter((x) => x.a === n || x.b === n)
+    if (ws.length !== 2) continue
+    const other = ws.find((x) => x.id !== wallId)!
+    const same = other.thickness === w.thickness && other.type === w.type && other.status === w.status && other.height === w.height && other.material === w.material && !!other.loadBearing === !!w.loadBearing && !other.sagitta
+    if (!same) continue
+    const p = doc.nodes[n]
+    const p1 = doc.nodes[w.a === n ? w.b : w.a]
+    const p2 = doc.nodes[other.a === n ? other.b : other.a]
+    const cross = (p1.x - p.x) * (p2.y - p.y) - (p1.y - p.y) * (p2.x - p.x)
+    if (Math.abs(cross) / (Math.hypot(p1.x - p.x, p1.y - p.y) * Math.hypot(p2.x - p.x, p2.y - p.y) || 1) < 1e-6) out.push(n)
+  }
+  return out
+}
+
+/** Merge a wall with the walls it was split from at either end (spec 7.1). */
+export function mergeWall(doc: DocumentStore, wallId: Id) {
+  const ends = mergeableEnds(doc, wallId)
+  if (!ends.length) return
+  doc.transact('Merge walls', (tx) => {
+    for (const n of ends) if (doc.nodes[n]) healNode(tx, doc.graph, n, doc.openings)
+  })
 }

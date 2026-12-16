@@ -4,8 +4,7 @@ import { useSelectionStore } from '../stores/selection'
 import { useDocumentStore } from '../stores/document'
 import { useToolStore } from '../stores/tool'
 import { deleteSelection } from '../model/edit'
-import { WALL_STATUSES, WALL_THICKNESS } from '../model/defaults'
-import type { SelectableKind, WallStatus, WallType } from '../model/types'
+import type { SelectableKind } from '../model/types'
 import { polygonArea } from '../geometry/polygon'
 import { planTotals } from '../model/quantities'
 import { formatArea } from '../model/units'
@@ -22,10 +21,16 @@ import NoteField from './NoteField.vue'
 import UnderlayPanel from './UnderlayPanel.vue'
 import ProjectNotes from './ProjectNotes.vue'
 import { canHaveNote } from '../model/notes'
+import { useViewStore } from '../stores/view'
+import { useToolEngine } from '../tools/engine'
+import { canEditOn } from '../model/sheets'
+import type { Problem } from '../model/problems'
 
 const sel = useSelectionStore()
 const doc = useDocumentStore()
 const tools = useToolStore()
+const view = useViewStore()
+const engine = useToolEngine()
 
 /** Property editor per selectable kind. Room editors receive either a room id or an auto-room key. */
 const EDITORS: Partial<Record<SelectableKind, Component>> = {
@@ -50,17 +55,6 @@ const KIND_LABEL: Record<string, string> = {
   texts: 'texts', blocks: 'furniture', nodes: 'points',
 }
 
-function setDefaultType(t: WallType) {
-  doc.transact('Default wall type', (tx) =>
-    tx.setMeta('settings', { ...doc.settings, defaultWallType: t, defaultWallThickness: WALL_THICKNESS[t] }),
-  )
-}
-function setDefaultThickness(v: number) {
-  doc.transact('Default wall thickness', (tx) => tx.setMeta('settings', { ...doc.settings, defaultWallThickness: v }))
-}
-function setDefaultStatus(st: WallStatus) {
-  doc.transact('Default wall status', (tx) => tx.setMeta('settings', { ...doc.settings, defaultWallStatus: st }))
-}
 function toggleHatch() {
   doc.transact('Toggle wall hatching', (tx) => tx.setMeta('settings', { ...doc.settings, wallHatch: !doc.settings.wallHatch }))
 }
@@ -69,8 +63,16 @@ const totals = computed(() =>
   planTotals([
     ...doc.detectedRooms.map((r) => ({ area: r.area, type: doc.roomMeta[r.key]?.type ?? 'room' })),
     ...Object.values(doc.rooms).map((r) => ({ area: polygonArea(r.points), type: r.type ?? 'room' })),
-  ]),
+  ], doc.settings),
 )
+/** Zoom to a problem and select what it is about (spec RM-7). */
+function showProblem(p: Problem) {
+  const r = 1500
+  view.fitBounds({ minX: p.at.x - r, minY: p.at.y - r, maxX: p.at.x + r, maxY: p.at.y + r })
+  const editable = p.refs.filter((ref) => canEditOn(doc, doc.view, ref))
+  if (editable.length) sel.set(editable)
+  else if (p.refs[0]) engine.openSheetOf(p.refs[0])
+}
 function setCeiling(v: number) {
   doc.transact('Ceiling height', (tx) => tx.setMeta('settings', { ...doc.settings, ceilingHeight: v }))
 }
@@ -112,37 +114,10 @@ function toggleAutoDims() {
     <template v-else>
       <template v-if="tools.active === 'wall'">
         <div class="panel-title">New walls</div>
-        <div class="field">
-          <span class="field-label">Type</span>
-          <select
-            class="input"
-            :value="doc.settings.defaultWallType"
-            @change="setDefaultType(($event.target as HTMLSelectElement).value as WallType)"
-          >
-            <option value="exterior">Exterior</option>
-            <option value="interior">Interior</option>
-            <option value="partition">Partition</option>
-          </select>
-        </div>
-        <div class="field" title="New: partitions you are adding. To demolish: walls that will be removed (dashed, not bounding rooms).">
-          <span class="field-label">Status</span>
-          <select
-            class="input"
-            :value="doc.settings.defaultWallStatus"
-            @change="setDefaultStatus(($event.target as HTMLSelectElement).value as WallStatus)"
-          >
-            <option v-for="st in WALL_STATUSES" :key="st.id" :value="st.id">{{ st.label }}</option>
-          </select>
-        </div>
-        <div class="field">
-          <span class="field-label">Thickness</span>
-          <NumberField
-            :model-value="doc.settings.defaultWallThickness"
-            :units="doc.settings.units"
-            :min="10"
-            @update:model-value="setDefaultThickness"
-          />
-        </div>
+        <p class="px-3 text-[12px] leading-relaxed text-slate-500">
+          Thickness, type and material are in the bar above the plan. Walls drawn on
+          <b>{{ doc.sheet === 'partitions' ? 'Partitions' : 'Base plan' }}</b> are {{ doc.sheet === 'partitions' ? 'new' : 'existing' }}.
+        </p>
         <p class="px-3 pt-2 text-[12px] leading-relaxed text-slate-400">
           Click to place points. Type a length and press Enter for an exact segment, e.g.
           <span class="kbd">5400</span> or <span class="kbd">3.2m</span>; add an angle with
@@ -177,6 +152,16 @@ function toggleAutoDims() {
       </div>
       <ProjectNotes />
       <UnderlayPanel />
+      <template v-if="doc.problems.length">
+        <div class="panel-title">Problems ({{ doc.problems.length }})</div>
+        <ul class="px-1.5 pb-1" data-testid="problems">
+          <li v-for="p in doc.problems" :key="p.id">
+            <button class="menu-item w-full text-left text-[12px] text-red-700 dark:text-red-400" :title="'Show on the plan'" @click="showProblem(p)">
+              {{ p.message }}
+            </button>
+          </li>
+        </ul>
+      </template>
     </template>
     <div class="mt-auto border-t border-slate-100 pt-1 dark:border-slate-800">
       <LayersPanel />

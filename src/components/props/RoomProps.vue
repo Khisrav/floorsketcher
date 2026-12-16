@@ -36,7 +36,15 @@ const q = computed(() => {
   void doc.revision
   return roomQuantities(polygon.value, height.value, doc.graph, doc.openings, doc.blocks)
 })
-const factor = computed(() => roomAreaFactor(type.value))
+const factor = computed(() => roomAreaFactor(type.value, doc.settings))
+/** Balconies and terraces share one project factor, loggias have their own (spec RM-5). */
+const factorKey = computed(() => (type.value === 'loggia' ? 'loggiaAreaFactor' : type.value === 'balcony' || type.value === 'terrace' ? 'balconyAreaFactor' : null))
+function setFactor(v: number) {
+  const k = factorKey.value
+  if (!k || !(v >= 0 && v <= 1)) return
+  doc.transact('Area factor', (tx) => tx.setMeta('settings', { ...doc.settings, [k]: v }))
+}
+const setNumber = (v: number) => patch('Room number', { number: v > 0 ? Math.round(v) : undefined })
 
 /** Write some of the per-room fields (to the room itself, or to the detected room's metadata). */
 function patch(label: string, p: RoomProps & { name?: string }) {
@@ -74,6 +82,10 @@ const m2 = (v: number) => formatArea(v)
       <span class="field-label">Name</span>
       <input class="input" type="text" list="room-name-suggestions" title="Name (double-click the room on the plan or press F2 to rename it there)" :value="name" @change="setName(($event.target as HTMLInputElement).value)" />
     </div>
+    <div class="field" title="Shown before the name in the room label">
+      <span class="field-label">Number</span>
+      <NumberField :model-value="own.number ?? 0" kind="number" :min="0" @update:model-value="setNumber" />
+    </div>
     <div class="field">
       <span class="field-label">Type</span>
       <select class="input" :value="type" @change="setType(($event.target as HTMLSelectElement).value as RoomType)">
@@ -102,9 +114,11 @@ const m2 = (v: number) => formatArea(v)
       <span class="field-label">Floor</span>
       <span class="tabular-nums">{{ m2(q.floor) }}</span>
     </div>
-    <div v-if="factor !== 1 && type !== 'zone'" class="field" title="Balconies count at 0.3 and loggias at 0.5 of their area in the total">
+    <div v-if="factorKey" class="field" title="Part of the area counted in the total: balconies and terraces 0.3, loggias 0.5 by default. Applies to the whole project">
       <span class="field-label">Counted</span>
-      <span class="tabular-nums">{{ m2(q.floor * factor) }} <span class="text-slate-400">× {{ factor }}</span></span>
+      <span class="tabular-nums">{{ m2(q.floor * factor) }}</span>
+      <span class="text-slate-400">×</span>
+      <NumberField class="!w-16" :model-value="factor" kind="number" :min="0" :max="1" @update:model-value="setFactor" />
     </div>
     <div class="field">
       <span class="field-label">Ceiling</span>

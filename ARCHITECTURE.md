@@ -61,6 +61,65 @@ driven by Vue. No backend, no runtime network requests. maker.js is used only fo
   Drawn first in the world group (`UnderlayLayer.vue`); never hit-tested, printed or exported.
 - `defaults.ts` — `createEmptyDoc`, wall thickness presets, furniture block default sizes, layer list.
 
+## Project (`src/model/project.ts`)
+
+A `Project` (spec section 4, schema version 2) holds plan `variants`, each with `levels`; each `Level` holds
+one `plan` (the entity collections plus its underlay), its kind, elevation and ceiling height. Project-wide:
+name, notes, settings (`ProjectSettings` = `DocSettings` + currency and area factors), layers, price book,
+custom items, components and `assets` (images by id, kept out of undo history). The editor works on one level
+at a time: the document store keeps that level in its reactive collections and the others in `doc.variants`.
+`doc.switchLevel`, `addLevel` (empty or full copy, new ids via `clonePlanWithNewIds`), `removeLevel`,
+`addVariant`, `removeVariant` manage the tree. `doc.snapshot()` still returns the open level as a
+single-plan `FloorDocument` (export, bounds, tests); `doc.projectSnapshot()` / `doc.loadProject()` handle the
+whole project, and `doc.load(FloorDocument)` wraps a single plan into a one-level project.
+
+Groups (`Group`, `doc.groups`) and `groupId` on entities are in the model; grouping behaviour comes in stage 3.
+
+## Sheets (`src/model/sheets.ts`)
+
+One plan seen through six views (spec 5.6): `doc.sheet` is the open one. `blockCategory` / `wallCategory` /
+`openingCategory` sort every object into a category (base walls, demolish marks, new walls, structure,
+utilities, boxes, furniture, plumbing, rooms); `MATRIX` says whether each sheet edits, shows, dims or hides
+it (`refState`, `canEditOn`). Hit testing, box selection and select-all only take editable objects; the canvas
+layers skip hidden ones and draw dimmed ones at `DIM_OPACITY`; double-clicking a dimmed object calls
+`engine.openSheetOf`. Manual dimensions and notes carry a `sheet` (unset = every sheet). Tools list their
+`sheets`; picking another sheet's tool switches to it (`engine.switchSheet`). Automatic dimension categories
+are per sheet (`autoDimLayersFor`). The library lists the open sheet's catalogue categories.
+
+New walls take their status from the sheet (`newWallProps`: new on Partitions). Structure and utilities
+(columns, beams, stairs, floor openings, risers, ducts, radiators, panels) are `Block` kinds with `params`
+(column/stairs `shape`, stairs `treads`/`rise`, beam `drop`), a `demolish` flag and a `deduct` switch
+(`deductsFloor`, `deductsCeiling`). `stairsCalc` gives riser, tread and comfort warnings. Plan problems
+(`model/problems.ts`: gaps between open wall ends, overlapping or duplicate walls, openings that do not fit) are
+derived in `doc.problems`, drawn by `ProblemsLayer.vue` (with "Close gap") and listed in the side panel.
+Dimension points can be attached to wall corners (`Dimension.anchors`): the transaction moves them with the
+node and drops an anchor when the point is moved off it.
+
+## Before and after the works (stage 2)
+
+The plan exists in two versions. Before the works (`doc.graphBefore`, `doc.roomsBeforeWorks`): no new walls or
+zone lines, walls to demolish still standing. After the works (`doc.roomsAfterWorks`, `doc.graphAfter`): walls to
+demolish gone. `doc.view` (`ViewKey`) is the sheet as viewed: the Перегородки sheet has `doc.planView` Before /
+After / Changes; `isBeforeView` / `isAfterView` choose the version, so `doc.outlines`, `doc.detectedRooms` and
+the automatic dimensions follow the view. Room data is shared by both: `carryRoomNames` re-attaches names in
+each version, drops a key only when it is gone from both, and lets the larger room keep its data on a merge.
+
+Demolition (`model/demolish.ts`, tool `X`): whole walls, sections (`demolishSection` splits the wall), doors and
+windows (`Opening.demolish`: the hole stays after the works) and utilities (`Block.demolish`); `restoreAll`
+heals split walls. Openings placed on Перегородки into existing walls get `status: 'new'`. New walls are drawn
+by material (`wallGroup` → `new-<material>`, `MATERIAL_STYLE`); partitions come from the partition tool (`P`,
+`PARTITION_MATERIALS`). Zone lines (`Z`) are 1 mm walls of type `zone`: they split rooms, are drawn dashed and
+are left out of wall area and skirting (`zoneEdgeLength`).
+
+## Commands and keys (`src/commands.ts`, `src/keys.ts`)
+
+Every action is a `Command` (id, title, group, default `keys`, `enabled`, `run`). The keyboard
+(`composables/useKeyboard.ts`), the command palette, toolbar tooltips and the context menu all read it; use
+`keyLabel(commandId)` to show a key. Chords are matched by physical key (`KeyboardEvent.code`, e.g.
+`Ctrl+Shift+KeyZ`) so they work on a Russian layout. User overrides live in `keyOverrides` (localStorage);
+`commandKeys`, `keyConflicts`, `setKeys`, `resetKeys`, `exportKeymap` / `importKeymap` are ready for the
+settings page. The active tool still sees keys first (`engine.key`). Tool default keys are `ToolDef.shortcut`.
+
 ## Geometry (`src/geometry`) — pure, unit-tested
 
 `vec.ts`, `polygon.ts`, `walls.ts` (mitered wall outlines, hit tests, crossings), `rooms.ts` (face detection),
@@ -105,5 +164,10 @@ edit actions (state `tools.contextMenu`; it closes when the selection changes).
 
 ## Persistence
 
-`persistence/project.ts`: debounced autosave of `doc.snapshot()` to IndexedDB (`persistence/idb.ts`), restore on
-start, JSON project file import/export.
+`persistence/project.ts`: autosave of `doc.projectSnapshot()` to IndexedDB (`persistence/idb.ts`, stores
+`projects` and `history`) one second after the last change, with `state` ('saving' / 'saved' / 'error') shown in
+the status bar; the last 200 undo and redo steps are saved too and restored on start (history entries carry
+the level they were made on). Project list: open, duplicate, delete, size. Files: `.fplan` (`persistence/fplan.ts`,
+a zip of `project.json` plus `assets/`), and FloorSketch `.json` on import. Everything read is validated and
+migrated by `parseProjectJson` (`persistence/schema.ts`, zod), which names the problem and throws
+`ProjectFileError` before anything is loaded.

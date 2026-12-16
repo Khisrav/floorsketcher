@@ -69,7 +69,7 @@ export function generateDxf(doc: FloorDocument): string {
   // make sure every layer exists (and shows up in the LAYER table)
   for (const l of DXF_LAYERS) models[l] = { layer: l, models: {} }
 
-  const WALL_LAYER: Record<WallGroup, string> = { exterior: 'WALLS', interior: 'WALLS', partition: 'WALLS', new: 'WALLS_NEW', demolish: 'WALLS_DEMOLISH' }
+  const wallLayer = (g: WallGroup) => (g === 'demolish' ? 'WALLS_DEMOLISH' : g === 'new' || g.startsWith('new-') ? 'WALLS_NEW' : 'WALLS')
   const hatch = (poly: Vec2[], g: WallGroup, name: string) => {
     const h = WALL_HATCH[g]
     if (!scene.hatch || !h) return
@@ -80,7 +80,7 @@ export function generateDxf(doc: FloorDocument): string {
   scene.walls.forEach((w, i) => {
     const pts = dedupe(w.polygon.map(P))
     if (pts.length < 3) return
-    add(WALL_LAYER[w.group], 'w' + i, new makerjs.models.ConnectTheDots(true, pts))
+    add(wallLayer(w.group), 'w' + i, new makerjs.models.ConnectTheDots(true, pts))
     hatch(w.polygon, w.group, 'w' + i)
   })
   scene.structure.forEach((st, i) => {
