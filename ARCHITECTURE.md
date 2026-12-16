@@ -95,6 +95,22 @@ derived in `doc.problems`, drawn by `ProblemsLayer.vue` (with "Close gap") and l
 Dimension points can be attached to wall corners (`Dimension.anchors`): the transaction moves them with the
 node and drops an anchor when the point is moved off it.
 
+## Before and after the works (stage 2)
+
+The plan exists in two versions. Before the works (`doc.graphBefore`, `doc.roomsBeforeWorks`): no new walls or
+zone lines, walls to demolish still standing. After the works (`doc.roomsAfterWorks`, `doc.graphAfter`): walls to
+demolish gone. `doc.view` (`ViewKey`) is the sheet as viewed: the Перегородки sheet has `doc.planView` Before /
+After / Changes; `isBeforeView` / `isAfterView` choose the version, so `doc.outlines`, `doc.detectedRooms` and
+the automatic dimensions follow the view. Room data is shared by both: `carryRoomNames` re-attaches names in
+each version, drops a key only when it is gone from both, and lets the larger room keep its data on a merge.
+
+Demolition (`model/demolish.ts`, tool `X`): whole walls, sections (`demolishSection` splits the wall), doors and
+windows (`Opening.demolish`: the hole stays after the works) and utilities (`Block.demolish`); `restoreAll`
+heals split walls. Openings placed on Перегородки into existing walls get `status: 'new'`. New walls are drawn
+by material (`wallGroup` → `new-<material>`, `MATERIAL_STYLE`); partitions come from the partition tool (`P`,
+`PARTITION_MATERIALS`). Zone lines (`Z`) are 1 mm walls of type `zone`: they split rooms, are drawn dashed and
+are left out of wall area and skirting (`zoneEdgeLength`).
+
 ## Commands and keys (`src/commands.ts`, `src/keys.ts`)
 
 Every action is a `Command` (id, title, group, default `keys`, `enabled`, `run`). The keyboard

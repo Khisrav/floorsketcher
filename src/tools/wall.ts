@@ -2,7 +2,7 @@ import type { ToolContext, ToolDef, ToolInstance, ToolPointer, Overlay } from '.
 import type { Vec2, WallType } from '../model/types'
 import type { SnapResult } from '../geometry/snap'
 import { add, angle, deg, dist, fromAngle, norm, perp, rad, scale, sub } from '../geometry/vec'
-import { addWall, newWallProps, type PointRef } from '../model/ops'
+import { addWall, newWallProps, type NewWallProps, type PointRef } from '../model/ops'
 import { formatLength } from '../model/units'
 import { wallStartClearance } from '../model/autodims'
 
@@ -33,7 +33,36 @@ export const parapetTool: ToolDef = {
   create: (ctx) => createWallTool(ctx, 'parapet'),
 }
 
-function createWallTool(ctx: ToolContext, type?: WallType): ToolInstance {
+/** Partition (spec 7.1): a new wall of the chosen partition material, thickness and height. */
+export const partitionTool: ToolDef = {
+  id: 'partition',
+  label: 'Partition',
+  shortcut: 'P',
+  sheets: ['partitions'],
+  icon: 'M4 6h16v3H4zM4 15h16v3H4zM8 9v6M16 9v6',
+  hint: 'Click to start a partition · material and thickness above · type a length + Enter (Tab for the angle) · Esc to finish',
+  create: (ctx) =>
+    createWallTool(ctx, 'partition', () => {
+      const p = ctx.tools.partitionPresets
+      return { thickness: p.thickness, type: 'partition', status: 'new', material: p.material, ...(p.height > 0 ? { height: p.height } : {}) }
+    }),
+}
+
+/**
+ * Zone (Зонировать помещение, spec 7.4): a line from wall to wall dividing a room into named areas
+ * without building a wall. Each part is a room of its own; the line is not a wall in quantities.
+ */
+export const zoneTool: ToolDef = {
+  id: 'zone',
+  label: 'Zone',
+  shortcut: 'Z',
+  sheets: ['partitions'],
+  icon: 'M4 4h16v16H4zM12 4v16',
+  hint: 'Click a wall, then the opposite wall, to divide the room into zones · Esc to finish',
+  create: (ctx) => createWallTool(ctx, 'zone', () => ({ thickness: 1, type: 'zone', status: 'new' })),
+}
+
+function createWallTool(ctx: ToolContext, type?: WallType, custom?: () => NewWallProps): ToolInstance {
   {
     let start: PointRef | null = null
     let chainFirstNode: string | null = null
@@ -42,7 +71,7 @@ function createWallTool(ctx: ToolContext, type?: WallType): ToolInstance {
     let lastClickTime = 0
     let lastClickPos = { x: -1e9, y: -1e9 }
 
-    const props = () => newWallProps(ctx.doc, type)
+    const props = () => custom?.() ?? newWallProps(ctx.doc, type)
 
     function refFromSnap(r: SnapResult): PointRef {
       return { point: r.point, nodeId: r.nodeId, wallId: r.kind === 'endpoint' ? undefined : r.wallId }

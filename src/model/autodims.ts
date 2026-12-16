@@ -466,6 +466,7 @@ function thicknessTags(src: AutoSource, out: AutoTag[]) {
   }
   for (const id in graph.walls) {
     const w = graph.walls[id]
+    if (w.type === 'zone') continue // a zone line has no thickness to write
     const path = pathOfWall(graph, w)
     if (!path) continue
     const L = path.length

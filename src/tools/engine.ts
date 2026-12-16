@@ -12,7 +12,7 @@ import { autoDimsReadable } from '../model/autodims'
 import { TOOLS, toolById } from './registry'
 import type { SnapRequest, ToolContext, ToolId, ToolInstance, ToolPointer } from './types'
 import type { SelRef } from '../model/types'
-import { canEditOn, homeSheetOf, type SheetId } from '../model/sheets'
+import { canEditOn, homeSheetOf, viewKey, type PartitionsView, type SheetId } from '../model/sheets'
 
 const SNAP_PX = 10
 const HIT_PX = 6
@@ -121,10 +121,16 @@ function createEngine() {
   function switchSheet(id: SheetId) {
     if (doc.sheet === id) return
     doc.sheet = id
-    sel.set(sel.items.filter((r) => canEditOn(doc, id, r)))
+    sel.set(sel.items.filter((r) => canEditOn(doc, viewKey(id, doc.planView), r)))
     const t = toolById(tools.active)
     if (t.sheets && !t.sheets.includes(id)) setTool('select')
     tools.libraryOpen = false
+  }
+
+  /** Switch the Перегородки view: Before, After or Changes (spec 7.4). */
+  function setPlanView(pv: PartitionsView) {
+    doc.planView = pv
+    sel.set(sel.items.filter((r) => canEditOn(doc, doc.view, r)))
   }
 
   /** Open the sheet an object is edited on and select it (double-click on a dimmed object). */
@@ -323,5 +329,5 @@ function createEngine() {
     return current().onSpaceTap?.() ?? false
   }
 
-  return { ctx, tools: TOOLS, setTool, spaceTap, switchSheet, openSheetOf, down, move, up, key, current, modReleased }
+  return { ctx, tools: TOOLS, setTool, spaceTap, switchSheet, setPlanView, openSheetOf, down, move, up, key, current, modReleased }
 }

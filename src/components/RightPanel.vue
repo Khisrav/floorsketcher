@@ -69,7 +69,7 @@ const totals = computed(() =>
 function showProblem(p: Problem) {
   const r = 1500
   view.fitBounds({ minX: p.at.x - r, minY: p.at.y - r, maxX: p.at.x + r, maxY: p.at.y + r })
-  const editable = p.refs.filter((ref) => canEditOn(doc, doc.sheet, ref))
+  const editable = p.refs.filter((ref) => canEditOn(doc, doc.view, ref))
   if (editable.length) sel.set(editable)
   else if (p.refs[0]) engine.openSheetOf(p.refs[0])
 }

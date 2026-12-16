@@ -4,6 +4,7 @@ import NumberField from '../NumberField.vue'
 import { useDocumentStore } from '../../stores/document'
 import { clampOffset, overlapsOpening } from '../../model/openings'
 import { wallLength as wallLengthOf } from '../../model/ops'
+import { toggleOpeningDemolish } from '../../model/demolish'
 import { BALCONY_DOOR_WIDTH, DOOR_STYLES, WINDOW_STYLES, doorHasHinge, doorHasSide, doorStyle, nicheDepth, openingHeight, openingSill, windowStyle } from '../../model/defaults'
 import type { DoorStyle, Opening, WindowStyle } from '../../model/types'
 
@@ -33,6 +34,7 @@ const setFromEnd = (v: number) => apply('Move opening', o.value!.width, wallLeng
 const thickness = computed(() => (o.value ? (doc.walls[o.value.wallId]?.thickness ?? 0) : 0))
 const style = computed(() => (o.value ? doorStyle(o.value) : 'single'))
 const TITLE = { door: 'Door', window: 'Window', niche: 'Niche' }
+const newWall = computed(() => (o.value ? doc.walls[o.value.wallId]?.status === 'new' : false))
 function setField(label: string, p: Partial<Pick<Opening, 'height' | 'sill' | 'reveal' | 'revealAngle' | 'sillDepth' | 'depth' | 'style' | 'windowStyle' | 'panels' | 'doorWidth'>>) {
   doc.transact(label, (tx) => tx.patch('openings', props.id, p))
 }
@@ -47,6 +49,13 @@ function flipSide() {
 <template>
   <div v-if="o">
     <div class="panel-title">{{ TITLE[o.kind] }}</div>
+    <p v-if="o.status === 'new'" class="mx-3 mb-1 rounded bg-sky-50 px-2 py-1 text-[11px] text-sky-800 dark:bg-sky-500/10 dark:text-sky-300">
+      New opening cut into an existing wall (part of the works).
+    </p>
+    <label v-else-if="o.kind !== 'niche' && !newWall" class="field" title="Remove the door or window; the hole stays in the wall">
+      <span class="field-label">Demolish</span>
+      <input type="checkbox" class="accent-sky-600" :checked="!!o.demolish" @change="toggleOpeningDemolish(doc, o.id)" />
+    </label>
     <div v-if="o.kind === 'door'" class="field">
       <span class="field-label">Type</span>
       <select class="input" :value="style" @change="setField('Door type', { style: ($event.target as HTMLSelectElement).value as DoorStyle })">

@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { reactive, ref, watch, shallowRef } from 'vue'
 import type { Overlay, ToolId } from '../tools/types'
 import type { SnapResult } from '../geometry/snap'
-import type { DoorStyle, OpeningKind, WindowStyle } from '../model/types'
+import type { DoorStyle, OpeningKind, WallMaterial, WindowStyle } from '../model/types'
 import { CATALOG, templateOf, type BlockTemplate } from '../model/catalog'
 import { DOOR_HEIGHT, DOOR_WIDTH, NICHE_WIDTH, WINDOW_HEIGHT, WINDOW_SILL, WINDOW_WIDTH } from '../model/defaults'
 
@@ -66,6 +66,10 @@ export const useToolStore = defineStore('tool', () => {
       /* not stored: kept for this session */
     }
   })
+  /** Partition tool (spec 7.1): material, thickness and height (0 = up to the ceiling) of new partitions. */
+  const partitionPresets = reactive<{ material: WallMaterial; thickness: number; height: number }>({ material: 'gypsumBlock', thickness: 80, height: 0 })
+  /** A short warning shown over the plan for a few seconds (e.g. a load-bearing wall marked for demolition). */
+  const notice = ref('')
   const paletteOpen = ref(false)
   /**
    * Open right-click menu: canvas-local position, world point, and the selection it was opened for
@@ -85,5 +89,5 @@ export const useToolStore = defineStore('tool', () => {
     snap.value = null
   }
 
-  return { active, previous, overlay, snap, input, hint, blockItem, libraryOpen, libraryCategory, roomPresets, openingPresets, paletteOpen, noteFocus, roomEdit, contextMenu, setOverlay, clearOverlay }
+  return { active, previous, overlay, snap, input, hint, blockItem, libraryOpen, libraryCategory, roomPresets, partitionPresets, notice, openingPresets, paletteOpen, noteFocus, roomEdit, contextMenu, setOverlay, clearOverlay }
 })

@@ -13,7 +13,7 @@ const doc = useDocumentStore()
 const items = computed(() =>
   Object.values(doc.blocks)
     .filter((b) => !isStructural(b) && doc.layers[blockLayer(b)].visible)
-    .map((b) => ({ b, st: stateOf(doc.sheet, blockCategory(b)) }))
+    .map((b) => ({ b, st: stateOf(doc.view, blockCategory(b)) }))
     .filter((x) => x.st !== 'hide')
     .map(({ b, st }) => {
       const [footprint, ...paths] = blockSymbol(b.kind, b.width, b.depth, b.params)
@@ -24,7 +24,8 @@ const items = computed(() =>
         open: OPEN_FOOTPRINT.has(b.kind),
         paths,
         opacity: st === 'dim' ? DIM_OPACITY : undefined,
-        demolish: !!b.demolish,
+        // marked red on Перегородки; still an ordinary item on the base plan
+        demolish: !!b.demolish && doc.view === 'partitions',
       }
     }),
 )

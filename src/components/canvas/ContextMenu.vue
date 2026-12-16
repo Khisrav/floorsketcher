@@ -8,7 +8,7 @@ import { useSelectionStore } from '../../stores/selection'
 import { useToolStore } from '../../stores/tool'
 import { useViewStore } from '../../stores/view'
 import { useToolEngine } from '../../tools/engine'
-import { deleteSelection, duplicateSelection, mirrorSelection, rotateSelection, selectAllRefs } from '../../model/edit'
+import { deleteSelection, duplicateSelection, mergeableEnds, mergeWall, mirrorSelection, rotateSelection, selectAllRefs, splitWallAt } from '../../model/edit'
 import { copySelection, cutSelection, hasClipboard, paste } from '../../model/clipboard'
 import { DOOR_STYLES, WALL_STATUSES, doorHasHinge, doorHasSide, doorStyle, openingHeight, openingSill } from '../../model/defaults'
 import { clampOffset, overlapsOpening } from '../../model/openings'
@@ -140,6 +140,16 @@ const groups = computed<Action[][]>(() => {
     if (flips.length) out.push(flips)
   } else if (o) {
     out.push([{ label: o.kind === 'window' ? 'Flip inside / outside' : 'Flip to other face', run: () => patchOpening('Flip side', { side: o.side === 1 ? -1 : 1 }) }])
+  }
+  const w = wall.value
+  if (w && !w.sagitta) {
+    // split into segments and merge them back (spec 7.1)
+    const a = doc.nodes[w.a]
+    const b = doc.nodes[w.b]
+    const half = Math.hypot(b.x - a.x, b.y - a.y) / 2
+    const acts: Action[] = [{ label: 'Split in the middle', run: () => void splitWallAt(doc, w.id, half) }]
+    if (mergeableEnds(doc, w.id).length) acts.push({ label: 'Merge with the next wall', run: () => mergeWall(doc, w.id) })
+    out.push(acts)
   }
   const s = single.value
   if (s && canHaveNote(s)) {

@@ -47,8 +47,9 @@ export interface Group {
   componentId?: Id
 }
 
-/** `parapet`: a low balcony wall (Remplanner's "балкон"); it closes a balcony room and takes openings. */
-export type WallType = 'exterior' | 'interior' | 'partition' | 'parapet'
+/** `zone`: not a wall but a line dividing a room into named areas (Зонировать помещение, spec 7.4).
+ * `parapet`: a low balcony wall (Remplanner's "балкон"); it closes a balcony room and takes openings. */
+export type WallType = 'exterior' | 'interior' | 'partition' | 'parapet' | 'zone'
 
 /** What a wall is built from (spec 6.1, 7.1). Unset = not specified. */
 export type WallMaterial =
@@ -61,6 +62,7 @@ export type WallMaterial =
   | 'drywall'
   | 'glass'
   | 'slats'
+  | 'cladding'
   | 'other'
 
 /** Renovation status: kept as is, built new, or to be demolished (unset = existing). */
@@ -152,6 +154,13 @@ export interface Opening extends Notable, Grouped {
   revealAngle?: number
   /** Window: how far the sill board projects into the room past the wall face (mm, 0/unset = none). */
   sillDepth?: number
+  /**
+   * Unset = existing. 'new': cut into an existing wall as part of the works (spec DM-7); openings in new
+   * walls are new with their wall.
+   */
+  status?: 'existing' | 'new'
+  /** Door or window to remove (spec DM-3): the hole stays in the wall after the works. */
+  demolish?: boolean
   /** Door leaf arrangement. */
   style?: DoorStyle
   /** Window arrangement. */

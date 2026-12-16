@@ -85,7 +85,7 @@ export function buildScene(doc: FloorDocument): Scene {
   if (visible.walls) {
     for (const [id, o] of outlines) {
       const w = doc.walls[id as Id]
-      if (!w || o.polygon.length < 3) continue
+      if (!w || o.polygon.length < 3 || w.type === 'zone') continue
       const polygon = signedArea(o.polygon) < 0 ? [...o.polygon].reverse() : o.polygon
       walls.push({ group: wallGroup(w), polygon })
     }

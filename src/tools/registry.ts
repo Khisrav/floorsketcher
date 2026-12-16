@@ -1,6 +1,7 @@
 import type { ToolDef, ToolId } from './types'
 import { selectTool } from './select'
-import { parapetTool, wallTool } from './wall'
+import { parapetTool, partitionTool, wallTool, zoneTool } from './wall'
+import { demolishTool } from './demolish'
 import { roomRectTool } from './room-rect'
 import { roomPolyTool } from './room-poly'
 import { doorTool, nicheTool } from './door'
@@ -16,6 +17,9 @@ import { underlayCalibrateTool, underlayMoveTool } from './underlay'
 export const TOOLS: ToolDef[] = [
   selectTool,
   wallTool,
+  partitionTool,
+  demolishTool,
+  zoneTool,
   roomRectTool,
   roomPolyTool,
   parapetTool,

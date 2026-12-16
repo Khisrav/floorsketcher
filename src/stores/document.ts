@@ -23,13 +23,13 @@ import {
 } from '../model/project'
 import { newId } from '../model/ids'
 import { computeWallOutlines, type WallGraph } from '../geometry/walls'
-import { detectPlanRooms, type DetectedRoom } from '../geometry/rooms'
+import { detectPlanRooms, detectRooms, type DetectedRoom } from '../geometry/rooms'
 import { labelPoint, pointInPolygon } from '../geometry/polygon'
 import { useHistoryStore, type Change, type MetaKey } from './history'
 import { computeAutoAnnotations } from '../model/autodims'
 import { findProblems } from '../model/problems'
 import { autoDimLayersFor } from '../model/defaults'
-import { blockCategory, stateOf, type SheetId } from '../model/sheets'
+import { blockCategory, isAfterView, isBeforeView, stateOf, viewKey, type PartitionsView, type SheetId, type ViewKey } from '../model/sheets'
 
 const COLLECTIONS: Collection[] = ['nodes', 'walls', 'rooms', 'roomMeta', 'openings', 'dimensions', 'texts', 'blocks', 'groups']
 
@@ -133,11 +133,11 @@ export const useDocumentStore = defineStore('document', () => {
   class TxImpl implements Tx {
     changes = new Map<string, Change>()
     open = true
-    /** Rooms as they were when the transaction began (used to carry room names over). */
-    roomsBefore: DetectedRoom[] | null = null
+    /** Rooms of both plan versions when the transaction began (used to carry room names over). */
+    roomsAtStart: [DetectedRoom[], DetectedRoom[]] | null = null
     constructor(public label: string) {
       // only worth capturing when some room has a custom name
-      if (Object.keys(roomMeta).length) this.roomsBefore = detectedRooms.value
+      if (Object.keys(roomMeta).length) this.roomsAtStart = [roomsBeforeWorks.value, roomsAfterWorks.value]
     }
     private touch(coll: Collection | 'meta', id: string) {
       const key = coll + '\u0000' + id
@@ -224,20 +224,25 @@ export const useDocumentStore = defineStore('document', () => {
      * old room's label point (when a room is split in two, the part holding the label keeps it).
      */
     private carryRoomNames() {
-      const before = this.roomsBefore
-      if (!before) return
+      const start = this.roomsAtStart
+      if (!start) return
       let graphTouched = false
       for (const c of this.changes.values()) if (c.coll === 'nodes' || c.coll === 'walls') { graphTouched = true; break }
       if (!graphTouched) return
-      const after = detectedRooms.value
-      const afterKeys = new Set(after.map((r) => r.key))
-      for (const old of before) {
-        const meta = roomMeta[old.key]
-        if (!meta || afterKeys.has(old.key)) continue
-        const p = labelPoint(old.innerPolygon)
-        const target = after.find((r) => !roomMeta[r.key] && pointInPolygon(p, r.innerPolygon))
-        if (target) this.set('roomMeta', target.key, meta)
-        this.remove('roomMeta', old.key)
+      // both plan versions share room data: a name is dropped only when its room is gone from both
+      const now = [roomsBeforeWorks.value, roomsAfterWorks.value]
+      const alive = new Set(now.flat().map((r) => r.key))
+      for (let v = 0; v < 2; v++) {
+        const keys = new Set(now[v].map((r) => r.key))
+        // when rooms merge, the larger one keeps its data (spec 4.3): it claims the merged room first
+        for (const old of [...start[v]].sort((a, b) => b.area - a.area)) {
+          const meta = roomMeta[old.key]
+          if (!meta || keys.has(old.key)) continue
+          const p = labelPoint(old.innerPolygon)
+          const target = now[v].find((r) => !roomMeta[r.key] && pointInPolygon(p, r.innerPolygon))
+          if (target) this.set('roomMeta', target.key, meta)
+          if (!alive.has(old.key)) this.remove('roomMeta', old.key)
+        }
       }
     }
     cancel() {
@@ -509,31 +514,80 @@ export const useDocumentStore = defineStore('document', () => {
   // ---- derived geometry ----
   // Raw (untracked) view of the wall graph for fast geometry; dependency is graphRevision.
   const graph: WallGraph = markRaw({ nodes: toRaw(nodes), walls: toRaw(walls) })
-  const outlines = computed(() => {
+  /** Wall outlines with every wall joined in (the plan after the works, with demolition marks). */
+  const outlinesAll = computed(() => {
     void graphRevision.value
     return computeWallOutlines(graph)
   })
-  const detectedRooms = computed(() => detectPlanRooms(graph, outlines.value))
+  /** The plan before the works: without new walls and zone lines. Same object as `graph` when there are none. */
+  const graphBefore = computed<WallGraph>(() => {
+    void graphRevision.value
+    let any = false
+    for (const id in walls) if (walls[id].status === 'new' || walls[id].type === 'zone') { any = true; break }
+    if (!any) return graph
+    const kept: WallGraph['walls'] = {}
+    for (const id in walls) if (walls[id].status !== 'new' && walls[id].type !== 'zone') kept[id] = toRaw(walls[id])
+    return markRaw({ nodes: graph.nodes, walls: kept })
+  })
+  /** The plan after the works, without walls to demolish (for views that no longer show them). */
+  const graphAfter = computed<WallGraph>(() => {
+    void graphRevision.value
+    let any = false
+    for (const id in walls) if (walls[id].status === 'demolish') { any = true; break }
+    if (!any) return graph
+    const kept: WallGraph['walls'] = {}
+    for (const id in walls) if (walls[id].status !== 'demolish') kept[id] = toRaw(walls[id])
+    return markRaw({ nodes: graph.nodes, walls: kept })
+  })
+  const outlinesBefore = computed(() => (graphBefore.value === graph ? outlinesAll.value : computeWallOutlines(graphBefore.value)))
+  /** Rooms after the works: walls to demolish do not bound rooms (spec DM-4). */
+  const roomsAfterWorks = computed(() => detectPlanRooms(graph, outlinesAll.value))
+  /** Rooms before the works: existing walls, including those that will be demolished. */
+  const roomsBeforeWorks = computed(() => {
+    let demolish = false
+    for (const id in walls) if (walls[id].status === 'demolish') { demolish = true; break }
+    if (graphBefore.value === graph && !demolish) return roomsAfterWorks.value
+    return detectRooms(graphBefore.value, outlinesBefore.value)
+  })
+  /** Sheet as viewed: the Перегородки sheet has Before / After / Changes views (spec 7.4). */
+  const planView = ref<PartitionsView>('changes')
+  const view = computed<ViewKey>(() => viewKey(sheet.value, planView.value))
+  const beforeView = computed(() => isBeforeView(view.value))
+  /** Outlines and rooms of the plan the open view shows. */
+  const outlines = computed(() => (beforeView.value ? outlinesBefore.value : outlinesAll.value))
+  const detectedRooms = computed(() => (beforeView.value ? roomsBeforeWorks.value : roomsAfterWorks.value))
   /** Plan problems: gaps between walls, overlaps, openings that do not fit (spec RM-2, RM-7, UI-8). */
   const problems = computed(() => {
     void graphRevision.value
     void revision.value
     return findProblems(graph, openings)
   })
+  /** Openings that exist in the open view: before the works, new openings are not cut yet. */
+  const viewOpenings = computed(() => {
+    void revision.value
+    if (!beforeView.value) return openings
+    const out: Record<string, EntityOf<'openings'>> = {}
+    for (const id in openings) {
+      const o = openings[id]
+      const w = walls[o.wallId]
+      if (o.status !== 'new' && w && w.status !== 'new') out[id] = o
+    }
+    return out
+  })
   /** Blocks editable on the open sheet (their size tags are the ones worth showing there). */
   const sheetBlocks = computed(() => {
     void revision.value
     const out: Record<string, EntityOf<'blocks'>> = {}
-    for (const id in blocks) if (stateOf(sheet.value, blockCategory(blocks[id])) === 'edit') out[id] = blocks[id]
+    for (const id in blocks) if (stateOf(view.value, blockCategory(blocks[id])) === 'edit') out[id] = blocks[id]
     return out
   })
   /** Automatic dimensions and tags of the open sheet (empty when switched off). */
   const autoAnnotations = computed(() =>
     computeAutoAnnotations({
-      graph,
+      graph: beforeView.value ? graphBefore.value : isAfterView(view.value) ? graphAfter.value : graph,
       outlines: outlines.value,
       detectedRooms: detectedRooms.value,
-      openings,
+      openings: viewOpenings.value,
       blocks: sheetBlocks.value,
       settings: { ...settings.value, autoDimLayers: autoDimLayersFor(settings.value, sheet.value) },
     }),
@@ -561,6 +615,8 @@ export const useDocumentStore = defineStore('document', () => {
     graphRevision,
     projectId,
     sheet,
+    planView,
+    view,
     groups: records.groups,
     assets,
     variants,
@@ -572,7 +628,11 @@ export const useDocumentStore = defineStore('document', () => {
     graph,
     // derived
     outlines,
+    outlinesAll,
     detectedRooms,
+    roomsBeforeWorks,
+    roomsAfterWorks,
+    graphBefore,
     problems,
     autoAnnotations,
     // edits

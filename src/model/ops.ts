@@ -141,6 +141,7 @@ export function addWall(
     if (props.status && props.status !== 'existing') w.status = props.status
     if (props.material) w.material = props.material
     if (props.loadBearing) w.loadBearing = true
+    if (props.height) w.height = props.height
     tx.set('walls', id, w)
   }
   return b
@@ -153,6 +154,8 @@ export interface NewWallProps {
   status?: Wall['status']
   material?: WallMaterial
   loadBearing?: boolean
+  /** Lower than the ceiling (half-height walls, bar counters). */
+  height?: number
 }
 
 /**
@@ -188,6 +191,7 @@ export function healNode(tx: Tx, g: WallGraph, nodeId: Id, openings: Record<Id, 
   if (ws.length !== 2) return
   const [w1, w2] = ws
   if (w1.thickness !== w2.thickness || w1.type !== w2.type || w1.status !== w2.status || w1.height !== w2.height) return
+  if (w1.material !== w2.material || !!w1.loadBearing !== !!w2.loadBearing) return
   if (w1.sagitta !== undefined || w2.sagitta !== undefined) return
   const o1 = w1.a === nodeId ? w1.b : w1.a
   const o2 = w2.a === nodeId ? w2.b : w2.a

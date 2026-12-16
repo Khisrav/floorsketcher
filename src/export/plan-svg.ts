@@ -9,7 +9,7 @@
 // the same (1:50 -> half the world size -> still 2.5 mm on paper).
 import type { FloorDocument } from '../model/types'
 import { buildScene, type Scene } from './scene'
-import { WALL_GROUPS, WALL_HATCH, type WallGroup } from '../model/defaults'
+import { WALL_GROUPS, WALL_HATCH, wallGroupPrintColor, type WallGroup } from '../model/defaults'
 import { hatchSegments } from '../geometry/polygon'
 import { OPEN_FOOTPRINT } from '../model/blocks'
 
@@ -44,14 +44,7 @@ const TB_GAP = 5
 const HAIR = 0.18
 const WALL_STROKE = 0.35
 
-const WALL_FILL: Record<WallGroup, string> = {
-  exterior: '#111111',
-  interior: '#333333',
-  partition: '#555555',
-  parapet: '#777777',
-  new: '#b45309',
-  demolish: '#cc0000',
-}
+const WALL_FILL = new Proxy({} as Record<WallGroup, string>, { get: (_, g: string) => wallGroupPrintColor(g as WallGroup) })
 /** Hatch spacing at k = 1, in paper mm. */
 const HATCH_MM = 1.2
 

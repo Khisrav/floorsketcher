@@ -4,10 +4,11 @@
 // furniture tool, the chosen catalogue item and its size.
 import { computed } from 'vue'
 import NumberField from './NumberField.vue'
+import { demolitionCount, restoreAll } from '../model/demolish'
 import { formatLength } from '../model/units'
 import { useToolStore } from '../stores/tool'
 import { useDocumentStore } from '../stores/document'
-import { DOOR_STYLES, DOOR_WIDTH, DOUBLE_DOOR_WIDTH, WINDOW_STYLES, WALL_MATERIALS, WALL_THICKNESS, WALL_THICKNESS_PRESETS, WALL_TYPES } from '../model/defaults'
+import { DOOR_STYLES, DOOR_WIDTH, DOUBLE_DOOR_WIDTH, MATERIAL_STYLE, PARTITION_MATERIALS, WINDOW_STYLES, WALL_MATERIALS, WALL_THICKNESS, WALL_THICKNESS_PRESETS, WALL_TYPES } from '../model/defaults'
 import type { DoorStyle, OpeningKind, WallMaterial, WallType, WindowStyle } from '../model/types'
 
 const tools = useToolStore()
@@ -20,6 +21,16 @@ const p = computed(() => (kind.value ? tools.openingPresets[kind.value] : null))
 
 /** Tools that draw walls: wall, rooms (and the parapet, which has fixed settings). */
 const wallTool = computed(() => tools.active === 'wall' || tools.active === 'room-rect' || tools.active === 'room-poly')
+const pp = tools.partitionPresets
+const marked = computed(() => {
+  void doc.revision
+  return demolitionCount(doc)
+})
+/** A partition material comes with its usual thickness (spec 7.1). */
+function setPartitionMaterial(m: WallMaterial) {
+  pp.material = m
+  pp.thickness = PARTITION_MATERIALS.find((x) => x.id === m)!.thickness
+}
 const roomTool = computed(() => tools.active === 'room-rect' || tools.active === 'room-poly')
 const placeTool = computed(() => ['block', 'column', 'beam', 'stairs', 'floor-hole', 'box'].includes(tools.active))
 const s = computed(() => doc.settings)
@@ -49,7 +60,39 @@ function setStyle(s: DoorStyle) {
 
 <template>
   <div
-    v-if="wallTool"
+    v-if="tools.active === 'demolish'"
+    class="absolute top-2 left-2 z-10 flex items-center gap-2 rounded-lg border border-slate-200 bg-white/95 py-1 pr-1 pl-3 text-[12px] shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+    role="toolbar"
+    aria-label="demolish options"
+    @pointerdown.stop
+  >
+    <span class="text-slate-500">{{ marked }} marked for demolition</span>
+    <button class="btn h-7 px-2 text-[12px]" :disabled="!marked" data-testid="restore-all" @click="restoreAll(doc)">Restore all</button>
+  </div>
+  <div
+    v-else-if="tools.active === 'partition'"
+    class="absolute top-2 left-2 z-10 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 py-1 pr-2 text-[12px] shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
+    role="toolbar"
+    aria-label="partition options"
+    @pointerdown.stop
+  >
+    <label class="field !py-0">
+      <span class="h-3 w-3 shrink-0 rounded-sm" :style="{ background: MATERIAL_STYLE[pp.material].color }" aria-hidden="true" />
+      <select class="input !w-auto" :value="pp.material" data-testid="partition-material" @change="setPartitionMaterial(($event.target as HTMLSelectElement).value as WallMaterial)">
+        <option v-for="m in PARTITION_MATERIALS" :key="m.id" :value="m.id">{{ m.label }} ({{ m.ru }})</option>
+      </select>
+    </label>
+    <label class="field !px-1 !py-0">
+      <span class="text-slate-500">Thickness</span>
+      <NumberField class="!w-20" :model-value="pp.thickness" :units="units" :min="5" @update:model-value="(v) => (pp.thickness = v)" />
+    </label>
+    <label class="field !px-1 !py-0" title="Lower than the ceiling for half-height walls and bar counters; 0 = up to the ceiling">
+      <span class="text-slate-500">Height</span>
+      <NumberField class="!w-20" :model-value="pp.height" :units="units" :min="0" @update:model-value="(v) => (pp.height = v)" />
+    </label>
+  </div>
+  <div
+    v-else-if="wallTool"
     class="absolute top-2 left-2 z-10 flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 py-1 pr-2 text-[12px] shadow-md backdrop-blur dark:border-slate-700 dark:bg-slate-900/95"
     role="toolbar"
     aria-label="wall options"

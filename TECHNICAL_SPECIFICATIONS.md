@@ -9,7 +9,7 @@
 
 ## Implementation status
 
-Checked against the code on 15 December 2026, after stages 0 and 1 of the rebuild (branch `rebuild`). The project has the section 4 structure, a command registry, the sheets and a complete base plan; grouping, floor coverings, the levels interface and the estimate are not started.
+Checked against the code on 16 December 2026, after stages 0 to 2 of the rebuild (branch `rebuild`). The project has the section 4 structure, a command registry, the sheets, a complete base plan and the Перегородки sheet; grouping, floor coverings, the levels interface and the estimate are not started.
 
 **Key:** ✅ done · 🟡 partly done, or done differently · ❌ not done · ❔ not verified · ➖ does not apply yet
 
@@ -19,7 +19,7 @@ Checked against the code on 15 December 2026, after stages 0 and 1 of the rebuil
 | 4. Data model | 🟡 Project, variants, levels, groups and price book in place, with migration of old files. Entities are still FloorSketch's |
 | 5. Canvas and editing core | 🟡 Viewport, snapping, typed input, selection, undo after reload and sheets done. No align, per-object lock or hide |
 | 6. Исходный план | 🟡 Mostly done: walls with material, rooms by inside or outside size, all window types, columns, beams, stairs, risers and utilities, floor openings, gap and problem checks. Missing: terrace and plot, some P2 doors |
-| 7. Перегородки | 🟡 The sheet exists: walls drawn there are new, existing ones are dimmed, boxes are placed there. No partition materials, partial demolition, zones or before/after views yet |
+| 7. Перегородки | ✅ Partition materials with their own hatches and legend, demolition of walls, wall sections, openings and utilities, new openings, zones, split and merge, Before / After / Changes. Only the estimate side of DM-7 waits for stage 5 |
 | 8. Мебель | 🟡 Own sheet and library, search and wall snapping. No custom items, heights or collision checks |
 | 9. Сантехника | 🟡 Own sheet and library (fixtures, kitchen sinks, risers). Few items yet |
 | 10. Напольные покрытия | ❌ |
@@ -548,7 +548,7 @@ interface CustomEstimateLine {
 - ✅ Walls share nodes. Moving a node moves every wall attached to it.
 - 🟡 An opening always belongs to one wall and must fit fully inside it. If the wall gets too short, the opening is flagged and stays in place; it is never deleted silently. *(openings belong to one wall; behaviour when the wall gets too short not checked)*
 - ✅ `demolish` is a flag on an existing object, not deletion. The object stays on the base plan. *(wall `status: 'demolish'`)*
-- 🟡 Room names and heights are attached by a seed point, so they survive wall edits. If two rooms merge, the larger one keeps its data. If a room splits, the part containing the seed keeps it and the other gets defaults. *(room data is keyed by a stable face key, not a seed point)*
+- ✅ Room names and heights are attached by a seed point, so they survive wall edits. If two rooms merge, the larger one keeps its data. If a room splits, the part containing the seed keeps it and the other gets defaults. *(the label point of the old room plays the seed's part)*
 - ✅ Every schema change adds a migration. Old project files must always open. *(schema 2; FloorSketch schema 1 files and stored projects are migrated by `parseProjectJson`)*
 
 ---
@@ -730,23 +730,23 @@ Records the apartment as it is before any work. Default sizes in sections 6 to 1
 
 Shows the apartment after the works: existing walls minus demolition, plus new construction. Remplanner has demolition on its own sheet. Here it is a tool on this one, because the two are always used together.
 
-> 🟡 The Перегородки sheet exists: walls drawn on it are new, existing walls are dimmed behind them, and plasterboard boxes (`B`) are placed there. Partition materials, partial demolition, zones and the before/after views come in stage 2.
+> ✅ The plan is kept in two versions: before the works (base plan: existing walls, demolition not applied) and after them (demolished walls gone, new walls in). Each has its own wall joins and room detection; room data is shared and survives in both.
 
 ### 7.1 New partitions
 
 | Tool | Default thickness, mm | Priority |
 |---|---|---|
-| ❌ Gypsum tongue-and-groove block (ПГП) | 80 | P0 |
-| ❌ Foam or aerated block (Пеноблок) | 100 | P0 |
-| ❌ Brick (Кирпич) | 120 | P0 |
-| ❌ Plasterboard on frame (Гипсокартон) | 100 | P0 |
-| ❌ Glass (Стеклянная) | 10 | P1 |
-| ❌ Slatted (Реечная) | 40 | P1 |
-| ❌ Plasterboard cladding on an existing wall (Обшивка) | 40 | P1 |
+| ✅ Gypsum tongue-and-groove block (ПГП) | 80 | P0 |
+| ✅ Foam or aerated block (Пеноблок) | 100 | P0 |
+| ✅ Brick (Кирпич) | 120 | P0 |
+| ✅ Plasterboard on frame (Гипсокартон) | 100 | P0 |
+| ✅ Glass (Стеклянная) | 10 | P1 |
+| ✅ Slatted (Реечная) | 40 | P1 |
+| ✅ Plasterboard cladding on an existing wall (Обшивка) | 40 | P1 |
 
-- ❌ Each material has its own colour and hatch, listed in the sheet legend. *(hatch is per wall status (existing, new, demolish), not per material)*
+- ✅ Each material has its own colour and hatch, listed in the sheet legend.
 - ✅ A partition can be lower than the ceiling. This covers half-height walls and bar counters. *(per-wall height)*
-- 🟡 A wall can be split into segments and merged back. *(walls split automatically at junctions; no manual split or merge command)*
+- ✅ A wall can be split into segments and merged back. *(right-click menu)*
 
 ### 7.2 Plasterboard box (Гипсокартонный короб)
 
@@ -757,24 +757,24 @@ Shows the apartment after the works: existing walls minus demolition, plus new c
 | ID | Requirement | Priority |
 |---|---|---|
 | ✅ DM-1 | Mark a whole wall *(wall status `demolish`)* | P0 |
-| ❌ DM-2 | Mark part of a wall by dragging along it or typing start and length. The wall splits at those points | P0 |
-| ❌ DM-3 | Mark doors, windows, radiators, risers and panels. Demolishing only an opening leaves a hole in the wall | P0 |
-| 🟡 DM-4 | Demolished parts are drawn dashed in red and do not bound rooms on this sheet *(left out of room detection on every view, since there are no sheets; drawing style not checked against the spec)* | P0 |
-| 🟡 DM-5 | Undo demolition for one object or all of them *(per wall by changing its status; no "undo all")* | P0 |
+| ✅ DM-2 | Mark part of a wall by dragging along it or typing start and length. The wall splits at those points | P0 |
+| ✅ DM-3 | Mark doors, windows, radiators, risers and panels. Demolishing only an opening leaves a hole in the wall | P0 |
+| ✅ DM-4 | Demolished parts are drawn dashed in red and do not bound rooms on this sheet | P0 |
+| ✅ DM-5 | Undo demolition for one object or all of them *(click a mark again, or "Restore all"; split walls join back up)* | P0 |
 | ✅ DM-6 | Marking a load-bearing wall shows a warning that this usually needs approval. It does not block the action *(in the wall panel)* | P1 |
-| ❌ DM-7 | A new opening cut into an existing wall counts as separate work in the estimate | P1 |
+| 🟡 DM-7 | A new opening cut into an existing wall counts as separate work in the estimate *(such openings are marked new and edited on Перегородки; the estimate comes in stage 5)* | P1 |
 
 ### 7.4 Other tools
 
-- ❌ Doors, windows, passages, stairs and risers, with status `new`.
-- 🟡 **Zone** (Зонировать помещение): a line from wall to wall that divides one room into named areas without a wall. Each zone has its own area. *(zone is a hand-drawn room polygon type, not a wall-to-wall line; left out of totals)*
-- ❌ View switch: **Before**, **After**, **Changes** (old and new overlaid).
+- ✅ Doors, windows, passages, stairs and risers, with status `new`. *(doors and windows placed on this sheet into existing walls are new; everything on new walls is new)*
+- ✅ **Zone** (Зонировать помещение): a line from wall to wall that divides one room into named areas without a wall. Each zone has its own area. *(Z; the line counts as neither wall area nor skirting)*
+- ✅ View switch: **Before**, **After**, **Changes** (old and new overlaid).
 
 **Acceptance**
 
-- ❌ The base plan stays exactly the same after any work on this sheet.
-- ❌ Demolishing a wall between two rooms gives one merged room here and still two on Исходный план.
-- ❌ Removing a 900 mm section from the middle of a 4000 mm wall leaves two segments that add up to 3100 mm.
+- ✅ The base plan stays exactly the same after any work on this sheet.
+- ✅ Demolishing a wall between two rooms gives one merged room here and still two on Исходный план.
+- ✅ Removing a 900 mm section from the middle of a 4000 mm wall leaves two segments that add up to 3100 mm.
 
 ---
 
@@ -1197,13 +1197,13 @@ Consumption values are common starting figures. All can be edited and should be 
 |---|---|---|---|
 | ✅ `V` | Select | ✅ `H` | Pan |
 | ✅ `W` | Wall | ❌ `Shift+W` | Balcony parapet |
-| ❌ `P` | Partition | ✅ `B` | Plasterboard box |
+| ✅ `P` | Partition | ✅ `B` | Plasterboard box |
 | ✅ `R` | Room, rectangle | ✅ `Shift+R` | Room, polygon |
 | ✅ `D` | Door | ❌ `O` | Passage without door |
 | ✅ `N` | Window | ✅ `Shift+N` | Niche |
 | ✅ `C` | Column | ✅ `Shift+B` | Ceiling beam |
 | ✅ `S` | Stairs | ✅ `U` | Risers and utilities |
-| ❌ `X` | Demolish | ❌ `Z` | Zone |
+| ✅ `X` | Demolish | ✅ `Z` | Zone |
 | ✅ `F` | Furniture catalogue | ✅ `J` | Plumbing catalogue |
 | ❌ `K` | Floor covering | ❌ `Shift+K` | Skirting |
 | ❌ `A` | Laying origin | ❌ `L` | Антресоль platform |
@@ -1413,7 +1413,7 @@ Remplanner's `.plan` is an internal, undocumented format. Importing it is not pl
 **End-to-end tests** in Playwright:
 
 1. 🟡 Draw a room by typing sizes, add a door, name the room *(typed room sizes and doors are tested separately; no room naming)*
-2. ❌ Demolish part of a wall, add a partition, compare before and after
+2. ✅ Demolish part of a wall, add a partition, compare before and after *(`e2e/partitions.spec.ts`)*
 3. ❌ Place, group, rotate and undo a bathroom
 4. ❌ Lay a floor, move the origin, check the estimate
 5. ❌ Add an антресоль and check the headroom warning
@@ -1431,7 +1431,7 @@ Each stage ends with something usable.
 |---|---|---|
 | ✅ **0. Core** | Document model, transactions, undo, autosave, project file, canvas, snapping, command registry *(done on branch `rebuild`)* | A line can be drawn, undone, saved and reopened |
 | ✅ **1. Base plan** | Walls, rooms, openings, columns, risers, dimensions, underlay | A real apartment can be traced and measured |
-| 🟡 **2. Partitions** | Status, demolition, partition materials, boxes, zones, before and after views *(wall status, whole-wall demolition and boxes only)* | Both versions of the plan show correct areas |
+| ✅ **2. Partitions** | Status, demolition, partition materials, boxes, zones, before and after views | Both versions of the plan show correct areas |
 | 🟡 **3. Items** | Catalogue, furniture, plumbing, search, custom items, **grouping** *(catalogue, search and furniture done; no custom items or grouping)* | A furnished plan can be made faster than in Remplanner |
 | ❌ **4. Floors** | Materials, patterns, origin, zones, doorways, skirting | Section 10.4 acceptance values match |
 | ❌ **5. Estimate** | Quantities, rules, prices, XLSX | Section 13.4 acceptance values match |

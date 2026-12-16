@@ -2,9 +2,9 @@
 import { computed } from 'vue'
 import { useDocumentStore } from '../../stores/document'
 import { useViewStore } from '../../stores/view'
-import { WALL_GROUPS, WALL_HATCH, isStructural, wallGroup, type WallGroup } from '../../model/defaults'
+import { WALL_GROUPS, WALL_HATCH, isStructural, wallGroup, wallGroupPrintColor, type WallGroup } from '../../model/defaults'
 import { blockOutline } from '../../model/blocks'
-import { DIM_OPACITY, blockCategory, stateOf, wallCategory } from '../../model/sheets'
+import { DIM_OPACITY, blockCategory, isBeforeView, stateOf, wallCategory } from '../../model/sheets'
 import { signedArea } from '../../geometry/polygon'
 import type { Vec2 } from '../../model/types'
 
@@ -15,16 +15,20 @@ import type { Vec2 } from '../../model/types'
 const props = withDefaults(defineProps<{ part?: 'main' | 'demolish' }>(), { part: 'main' })
 const doc = useDocumentStore()
 const view = useViewStore()
+/** Before the works, walls marked for demolition are drawn as the existing walls they still are. */
+const before = computed(() => isBeforeView(doc.view))
 
 /** Solid fill per group (also the hatch line and outline colour). */
-const COLOR: Record<WallGroup, string> = {
+const BASE_COLOR: Record<string, string> = {
   exterior: 'var(--wall-fill)',
   interior: 'var(--wall-fill-interior)',
   partition: 'var(--wall-fill-partition)',
   parapet: 'var(--wall-fill-parapet)',
+  zone: 'var(--zone)',
   new: 'var(--wall-new)',
   demolish: 'var(--wall-demolish)',
 }
+const COLOR = new Proxy({} as Record<WallGroup, string>, { get: (_, g: string) => BASE_COLOR[g] ?? wallGroupPrintColor(g as WallGroup) })
 
 const round = (n: number) => Math.round(n * 100) / 100
 function pathOf(poly: Vec2[]) {
@@ -40,9 +44,10 @@ const paths = computed(() => {
   for (const [id, o] of doc.outlines) {
     const w = doc.walls[id]
     if (!w || o.polygon.length < 3) continue
-    const st = stateOf(doc.sheet, wallCategory(w))
+    const st = stateOf(doc.view, wallCategory(w))
     if (st === 'hide') continue
-    by[wallGroup(w)][st === 'dim' ? 'dim' : 'on'].push(pathOf(o.polygon))
+    if (w.type === 'zone') continue
+    by[wallGroup(w, before.value)][st === 'dim' ? 'dim' : 'on'].push(pathOf(o.polygon))
   }
   return WALL_GROUPS.filter((g) => (g === 'demolish') === (props.part === 'demolish')).flatMap((g) =>
     (['dim', 'on'] as const).filter((k) => by[g][k].length).map((k) => ({ key: g + k, group: g, d: by[g][k].join(''), opacity: k === 'dim' ? DIM_OPACITY : undefined })),
@@ -57,7 +62,7 @@ const structure = computed(() => {
   for (const id in doc.blocks) {
     const b = doc.blocks[id]
     if (!isStructural(b)) continue
-    const st = stateOf(doc.sheet, blockCategory(b))
+    const st = stateOf(doc.view, blockCategory(b))
     if (st === 'hide') continue
     const t = out[st === 'dim' ? 'dim' : 'on']
     const c = blockOutline(b)
@@ -84,7 +89,22 @@ const patterns = computed(() => {
   })
 })
 const hatch = computed(() => doc.settings.wallHatch)
-const fillOf = (g: WallGroup) => (g === 'new' || !hatch.value ? COLOR[g] : `url(#hatch-${g})`)
+const fillOf = (g: WallGroup) => (!WALL_HATCH[g] || !hatch.value ? COLOR[g] : `url(#hatch-${g})`)
+/** Zone lines (spec 7.4): dashed centre lines, editable on Перегородки, dimmed behind other sheets. */
+const zones = computed(() => {
+  if (props.part === 'demolish') return []
+  const out = { on: '', dim: '' }
+  for (const id in doc.walls) {
+    const w = doc.walls[id]
+    if (w.type !== 'zone') continue
+    const st = stateOf(doc.view, wallCategory(w))
+    const a = doc.nodes[w.a]
+    const b = doc.nodes[w.b]
+    if (st === 'hide' || !a || !b) continue
+    out[st === 'dim' ? 'dim' : 'on'] += `M${round(a.x)} ${round(a.y)}L${round(b.x)} ${round(b.y)}`
+  }
+  return (['dim', 'on'] as const).filter((k) => out[k]).map((k) => ({ key: k, d: out[k], opacity: k === 'dim' ? DIM_OPACITY : undefined }))
+})
 </script>
 
 <template>
@@ -127,6 +147,18 @@ const fillOf = (g: WallGroup) => (g === 'new' || !hatch.value ? COLOR[g] : `url(
         fill-rule="nonzero"
       />
     </g>
+    <path
+      v-for="z in zones"
+      :key="'zone' + z.key"
+      :d="z.d"
+      :opacity="z.opacity"
+      fill="none"
+      stroke="var(--zone)"
+      stroke-width="1.5"
+      stroke-dasharray="10 5 2 5"
+      vector-effect="non-scaling-stroke"
+      data-testid="zone-line"
+    />
     <g v-for="st in structure" :key="st.key" :opacity="st.opacity">
       <path v-if="st.columns" :d="st.columns" :fill="hatch ? 'url(#hatch-exterior)' : COLOR.exterior" stroke="var(--wall-fill)" stroke-width="1.25" vector-effect="non-scaling-stroke" />
       <path v-if="st.boxes" :d="st.boxes" :fill="hatch ? 'var(--canvas-bg)' : 'none'" stroke="var(--wall-fill-interior)" stroke-width="1.25" vector-effect="non-scaling-stroke" />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useViewStore } from '../../stores/view'
 import { useToolStore } from '../../stores/tool'
 import { useDocumentStore } from '../../stores/document'
@@ -22,6 +22,7 @@ import { useRoomLabels } from '../../composables/roomLabels'
 import { roomLabelBox } from '../../model/rooms'
 import { useSelectionStore } from '../../stores/selection'
 import ToolOptions from '../ToolOptions.vue'
+import PlanViewSwitch from './PlanViewSwitch.vue'
 import { hitTest } from '../../tools/hittest'
 import { canEditOn } from '../../model/sheets'
 
@@ -30,6 +31,15 @@ const tools = useToolStore()
 const doc = useDocumentStore()
 const engine = useToolEngine()
 const sel = useSelectionStore()
+// warnings fade after a few seconds
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => tools.notice,
+  (n) => {
+    clearTimeout(noticeTimer)
+    if (n) noticeTimer = setTimeout(() => (tools.notice = ''), 5000)
+  },
+)
 const root = ref<HTMLDivElement>()
 const svg = ref<SVGSVGElement>()
 
@@ -109,7 +119,7 @@ function onDblClick(e: MouseEvent) {
   if (!onLabel && (!hit || hit.kind === 'autoRoom' || hit.kind === 'rooms')) {
     // a dimmed object of another sheet: open its sheet and select it (spec 5.6)
     const other = hitTest(doc, w, view.px(6), undefined, false, true)
-    if (other && other.kind !== 'autoRoom' && other.kind !== 'rooms' && !canEditOn(doc, doc.sheet, other)) {
+    if (other && other.kind !== 'autoRoom' && other.kind !== 'rooms' && !canEditOn(doc, doc.view, other)) {
       engine.openSheetOf(other)
       return
     }
@@ -183,8 +193,17 @@ onBeforeUnmount(() => ro?.disconnect())
       <OverlayLayer />
     </svg>
     <ToolOptions />
+    <PlanViewSwitch />
     <ContextMenu />
     <RoomNameEditor />
+    <div
+      v-if="tools.notice"
+      class="pointer-events-none absolute bottom-12 left-1/2 max-w-[90%] -translate-x-1/2 rounded-lg bg-amber-100 px-3 py-1.5 text-[12px] font-medium text-amber-900 shadow-lg dark:bg-amber-500/20 dark:text-amber-200"
+      role="status"
+      data-testid="notice"
+    >
+      {{ tools.notice }}
+    </div>
     <div
       v-if="tools.hint"
       class="pointer-events-none absolute bottom-3 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded-full bg-slate-900/80 px-3 py-1 text-[12px] text-slate-100 shadow-lg backdrop-blur dark:bg-slate-100/85 dark:text-slate-900"

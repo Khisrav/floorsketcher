@@ -13,6 +13,7 @@ export const WALL_THICKNESS: Record<WallType, number> = {
   interior: 150,
   partition: 100,
   parapet: 100,
+  zone: 1,
 }
 /** Thickness presets offered by the wall tool (spec 6.1); any value can be typed too. */
 export const WALL_THICKNESS_PRESETS = [50, 80, 100, 120, 150, 200, 250, 300, 400]
@@ -36,6 +37,7 @@ export const WALL_MATERIALS: { id: WallMaterial; label: string; ru: string }[] =
   { id: 'wood', label: 'Wood', ru: 'Дерево' },
   { id: 'glass', label: 'Glass', ru: 'Стекло' },
   { id: 'slats', label: 'Slats', ru: 'Рейки' },
+  { id: 'cladding', label: 'Plasterboard cladding', ru: 'Обшивка' },
   { id: 'other', label: 'Other', ru: 'Другое' },
 ]
 /** Height of a wall: its own, else the ceiling (parapets default to 1000 mm). */
@@ -196,24 +198,69 @@ export const WALL_STATUSES: { id: WallStatus; label: string }[] = [
 ]
 export const wallStatus = (w: { status?: WallStatus }): WallStatus => w.status ?? 'existing'
 
-/** How a wall is drawn: existing walls by type, new and to-be-demolished walls in their own style. */
-export type WallGroup = WallType | 'new' | 'demolish'
-export const wallGroup = (w: { type: WallType; status?: WallStatus }): WallGroup =>
-  w.status === 'demolish' ? 'demolish' : w.status === 'new' ? 'new' : w.type
-/** Drawing order (bottom first). */
-export const WALL_GROUPS: WallGroup[] = ['demolish', 'parapet', 'partition', 'interior', 'exterior', 'new']
+/**
+ * Look of each wall material when built as new work (spec 7.1: each partition material has its own colour
+ * and hatch, listed in the sheet legend). `hatch` null = solid fill.
+ */
+export const MATERIAL_STYLE: Record<WallMaterial, { color: string; hatch: { angle: number; k: number } | null }> = {
+  gypsumBlock: { color: '#2563eb', hatch: { angle: 45, k: 1.2 } },
+  foamBlock: { color: '#7c3aed', hatch: { angle: -45, k: 1.2 } },
+  brick: { color: '#c2410c', hatch: { angle: 45, k: 0.8 } },
+  drywall: { color: '#15803d', hatch: { angle: 0, k: 1 } },
+  glass: { color: '#0891b2', hatch: null },
+  slats: { color: '#a16207', hatch: { angle: 90, k: 1 } },
+  cladding: { color: '#65a30d', hatch: { angle: 0, k: 0.7 } },
+  block: { color: '#4f46e5', hatch: { angle: 45, k: 1 } },
+  concrete: { color: '#475569', hatch: { angle: -45, k: 0.8 } },
+  wood: { color: '#b45309', hatch: { angle: 90, k: 0.8 } },
+  other: { color: '#d97706', hatch: null },
+}
+const MATERIALS = Object.keys(MATERIAL_STYLE) as WallMaterial[]
+
+/**
+ * How a wall is drawn: existing walls by type, walls to demolish in their own style, new walls by
+ * material. In views before the works (`before`), walls to demolish are still ordinary existing walls.
+ * Zone lines are not walls: they are drawn as a dashed line.
+ */
+export type WallGroup = WallType | 'new' | 'demolish' | `new-${WallMaterial}`
+export const wallGroup = (w: { type: WallType; status?: WallStatus; material?: WallMaterial }, before = false): WallGroup => {
+  if (w.type === 'zone') return 'zone'
+  if (before || !w.status || w.status === 'existing') return w.type
+  if (w.status === 'demolish') return 'demolish'
+  return w.material ? `new-${w.material}` : 'new'
+}
+/** Drawing order (bottom first). Zone lines are drawn separately. */
+export const WALL_GROUPS: WallGroup[] = ['demolish', 'parapet', 'partition', 'interior', 'exterior', 'new', ...MATERIALS.map((m) => `new-${m}` as const)]
 /**
  * Hatching per wall group: line angle (degrees, SVG rotate) and spacing as a multiple of the base
- * spacing. New walls are filled solid instead (null).
+ * spacing; null = solid fill.
  */
 export const WALL_HATCH: Record<WallGroup, { angle: number; k: number } | null> = {
   exterior: { angle: 45, k: 1 },
   interior: { angle: 45, k: 1.6 },
   partition: { angle: -45, k: 1.6 },
   parapet: { angle: -45, k: 2.6 },
+  zone: null,
   demolish: { angle: 45, k: 2.2 },
   new: null,
+  ...(Object.fromEntries(MATERIALS.map((m) => [`new-${m}`, MATERIAL_STYLE[m].hatch])) as Record<`new-${WallMaterial}`, { angle: number; k: number } | null>),
 }
+/** Colour of a wall group in print and export (screen colours of existing walls follow the theme). */
+export function wallGroupPrintColor(g: WallGroup): string {
+  if (g.startsWith('new-')) return MATERIAL_STYLE[g.slice(4) as WallMaterial].color
+  return ({ exterior: '#111111', interior: '#333333', partition: '#555555', parapet: '#777777', zone: '#64748b', new: '#b45309', demolish: '#cc0000' } as Record<string, string>)[g]!
+}
+
+/** New partition materials offered by the partition tool, with default thicknesses (spec 7.1). */
+export const PARTITION_MATERIALS: { id: WallMaterial; label: string; ru: string; thickness: number }[] = [
+  { id: 'gypsumBlock', label: 'Gypsum block (ПГП)', ru: 'ПГП', thickness: 80 },
+  { id: 'foamBlock', label: 'Foam / aerated block', ru: 'Пеноблок', thickness: 100 },
+  { id: 'brick', label: 'Brick', ru: 'Кирпич', thickness: 120 },
+  { id: 'drywall', label: 'Plasterboard on frame', ru: 'Гипсокартон', thickness: 100 },
+  { id: 'glass', label: 'Glass', ru: 'Стеклянная', thickness: 10 },
+  { id: 'slats', label: 'Slatted', ru: 'Реечная', thickness: 40 },
+  { id: 'cladding', label: 'Cladding on an existing wall', ru: 'Обшивка', thickness: 40 },
+]
 
 export const AUTO_DIM_LAYERS: { id: keyof AutoDimLayers; label: string }[] = [
   { id: 'overall', label: 'Overall sizes' },

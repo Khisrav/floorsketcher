@@ -1,3 +1,4 @@
+import { stateOf, wallCategory } from '../model/sheets'
 import type { Overlay, ToolContext, ToolDef, ToolInstance, ToolPointer } from './types'
 import type { Opening, OpeningKind, Vec2 } from '../model/types'
 import { hitWallSegment } from '../geometry/walls'
@@ -42,6 +43,9 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     const tol = Math.max(maxT / 2, ctx.view.px(12))
     const hit = hitWallSegment(g, cur, tol)
     if (!hit) return null
+    // only walls drawn on this sheet, and not zone lines
+    const host = g.walls[hit.wallId]
+    if (host.type === 'zone' || stateOf(ctx.doc.view, wallCategory(host)) === 'hide') return null
     const L = wallLength(g, g.walls[hit.wallId])
     const p = preset()
     const width = p.width
@@ -63,6 +67,8 @@ export function createOpeningTool(ctx: ToolContext, kind: OpeningKind): ToolInst
     if (kind === 'door' && p.style !== 'single') o.style = p.style
     if (kind === 'window' && p.windowStyle !== 'standard') o.windowStyle = p.windowStyle
     if (kind === 'niche' && p.depth > 0) o.depth = p.depth
+    // cut into an existing wall as part of the works (spec DM-7)
+    if (ctx.doc.sheet === 'partitions' && host.status !== 'new') o.status = 'new'
     if (kind === 'window') o.side = roomSide(o) ?? o.side
     return o
   }

@@ -20,7 +20,7 @@ export function hitTest(doc: DocumentStore, p: Vec2, tol: number, kinds?: Select
   const want = (k: SelectableKind) => (!kinds || kinds.includes(k)) && layerOk(doc, LAYER_OF[k])
   // only objects editable on the open sheet (or, with `anySheet`, any object drawn on it)
   const ok = (r: SelRef) => {
-    const st = refState(doc, doc.sheet, r)
+    const st = refState(doc, doc.view, r)
     return anySheet ? st !== 'hide' : st === 'edit'
   }
 
@@ -173,7 +173,7 @@ export function queryRect(doc: DocumentStore, a: Vec2, b: Vec2, mode: 'window' |
   const test = (ref: SelRef, containment = true) => {
     const shapes = refShapes(doc, ref)
     if (!shapes.length) return
-    if (!canEditOn(doc, doc.sheet, ref)) return
+    if (!canEditOn(doc, doc.view, ref)) return
     const hit = mode === 'window' ? shapes.every((s) => shapeInRect(s, r, mode)) : shapes.some((s) => shapeInRect(s, r, mode, containment))
     if (hit) out.push(ref)
   }
